@@ -2,7 +2,7 @@ import axios from 'axios';
 import { isTaskPastDueAndIncomplete } from './TaskRowUtils';
 
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api';
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000/api';
 
 /**
  * Axios instance configured for Backlog service
@@ -147,6 +147,14 @@ export const taskApi = {
   getById: async (taskId) => {
     const response = await backlogClient.get(`/backlog/tasks/${taskId}/`);
     return response.data?.task || response.data;
+  },
+
+  getComments: async (taskId) => {
+    const response = await backlogClient.get(`/backlog/tasks/${taskId}/comments/`);
+    if (!Array.isArray(response.data)) {
+      throw new Error('The task comments response did not contain a list.');
+    }
+    return response.data;
   },
 
   /**

@@ -13,9 +13,11 @@ from gridfs import GridFSBucket
 from gridfs.errors import NoFile
 
 from AppCore.Auth.role_permissions import (
+    get_effective_role,
     RoleCapabilityPermission,
     RoleModulePermission,
 )
+from AppCore.Inbox.notifications import notify_project_created
 from ..db import get_database, get_projects_collection
 from ..models import serialize_project
 from ..serializers.serializer import ProjectSerializer
@@ -90,6 +92,7 @@ def delete_project_data(database, project):
         | Q(project_id="", sprint_id__in=active_sprint_ids)
     )
     backlog_task_ids = [str(task_id) for task_id in backlog_tasks.values_list("id", flat=True)]
+    active_task_ids = [str(task_id) for task_id in active_tasks.values_list("id", flat=True)]
     if backlog_task_ids:
         assets = list(
             database.board_assets.find({"task_id": {"$in": backlog_task_ids}})
@@ -116,6 +119,21 @@ def delete_project_data(database, project):
         active_tasks.delete()
         backlog_sprints.delete()
         active_sprints.delete()
+
+    goal_sources = [
+        {"source_type": "project", "source_id": {"$in": list(project_ids)}},
+        {
+            "source_type": "sprint",
+            "source_id": {
+                "$in": [str(sprint_id) for sprint_id in backlog_sprint_ids + active_sprint_ids]
+            },
+        },
+        {
+            "source_type": "task",
+            "source_id": {"$in": backlog_task_ids + active_task_ids},
+        },
+    ]
+    database.goals.delete_many({"auto_goal": True, "$or": goal_sources})
 
     project_refs = list(project_ids)
     project_refs.extend(
@@ -252,14 +270,16 @@ class ProjectViewSet(viewsets.ViewSet):
 
         res = self.collection.insert_one(doc)
         doc["_id"] = res.inserted_id
+        notify_project_created(doc, request.user, database=get_database())
         return Response(serialize_project(doc), status=status.HTTP_201_CREATED)
 
     def partial_update(self, request, pk=None):
         """Update fields on a project."""
-        if any(field in request.data for field in ("lead", "project_lead", "members")) and not is_project_admin(
-            request.user
+        if (
+            any(field in request.data for field in ("lead", "project_lead", "members"))
+            and get_effective_role(request.user) not in {"admin", "team_lead"}
         ):
-            raise PermissionDenied("Only Admin users can change project assignments.")
+            raise PermissionDenied("Only Admin and Team Lead users can change project assignments.")
         target_id = get_query_id(pk)
         query = {"_id": target_id} if isinstance(target_id, ObjectId) else {"$or": [{"_id": pk}, {"id": pk}]}
 
@@ -269,6 +289,12 @@ class ProjectViewSet(viewsets.ViewSet):
         require_project_access(
             request.user, str(existing.get("_id", existing.get("id", pk)))
         )
+        if (
+            "description" in request.data
+            and str(request.data.get("description") or "").strip()
+            != str(existing.get("description") or "").strip()
+        ):
+            require_admin(request.user)
 
         updates = {}
         if "members" in request.data:
