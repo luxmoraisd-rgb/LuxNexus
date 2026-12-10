@@ -10,6 +10,7 @@ urlpatterns = [
     path("api/change-password/", ChangePasswordView.as_view(), name="direct-change-password"),
     path("api/auth/", include("AppCore.urls.urls")),
     path("api/", include("AppCore.Projects.urls")),
+    path("api/", include("AppCore.ActiveSprint.urls.urls")),
     path("api/", include("AppCore.Inbox.urls")),
     path("api/all-sprints/", include("AppCore.AllSprint.urls")),
     path("api/", include("AppCore.HomePage.urls.urls")),
