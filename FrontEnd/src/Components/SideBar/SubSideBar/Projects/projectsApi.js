@@ -36,6 +36,74 @@ export const fetchProjectStats = async () => {
   return response.data;
 };
 
+export const fetchAdminProjectOverview = async () => {
+  const response = await projectsClient.get("/projects/admin-overview/");
+  return response.data;
+};
+
+export const searchAdminWorkspace = async (query, config = {}) => {
+  const response = await projectsClient.get("/admin/search/", {
+    params: { q: query },
+    ...config,
+  });
+  return response.data.results;
+};
+
+export const fetchProjectMembers = async (projectId) => {
+  const response = await projectsClient.get(`/projects/${projectId}/members/`);
+  return response.data;
+};
+
+export const addProjectMember = async (projectId, memberId) => {
+  const response = await projectsClient.post(`/projects/${projectId}/members/`, {
+    member_id: memberId,
+  });
+  return response.data;
+};
+
+export const removeProjectMember = async (projectId, memberId) => {
+  const response = await projectsClient.delete(`/projects/${projectId}/members/`, {
+    data: { member_id: memberId },
+  });
+  return response.data;
+};
+
+export const fetchProjectOverview = async (projectId) => {
+  const response = await projectsClient.get(`/projects/${projectId}/overview/`);
+  return response.data;
+};
+
+export const fetchProjectSprintOverview = async (projectId, sprintId, source) => {
+  const response = await projectsClient.get(
+    `/projects/${projectId}/sprints/${sprintId}/overview/`,
+    { params: source ? { source } : undefined }
+  );
+  return response.data;
+};
+
+export const fetchAccessRequests = async (params = {}) => {
+  const response = await projectsClient.get("/access-requests/", { params });
+  return response.data;
+};
+
+export const createAccessRequest = async (data) => {
+  const response = await projectsClient.post("/access-requests/", data);
+  return response.data;
+};
+
+export const fetchProjectAccessOptions = async () => {
+  const response = await projectsClient.get("/projects/access-options/");
+  return response.data;
+};
+
+export const reviewAccessRequest = async (requestId, decision) => {
+  const response = await projectsClient.post(
+    `/access-requests/${requestId}/decision/`,
+    { decision }
+  );
+  return response.data;
+};
+
 export const createProject = async (projectData) => {
   const response = await projectsClient.post("/projects/", projectData);
   return response.data;
@@ -49,6 +117,20 @@ export const updateProject = async (projectId, updates) => {
 export const deleteProject = async (projectId) => {
   await projectsClient.delete(`/projects/${projectId}/`);
   return true;
+};
+
+export const fetchTrashItems = async () => {
+  const response = await projectsClient.get("/trash/");
+  return response.data.items;
+};
+
+export const restoreTrashItem = async (item) => {
+  const path =
+    item.kind === "project"
+      ? `/trash/projects/${encodeURIComponent(item.id)}/restore/`
+      : `/trash/tasks/${encodeURIComponent(item.source)}/${encodeURIComponent(item.id)}/restore/`;
+  const response = await projectsClient.post(path);
+  return response.data;
 };
 
 export const setActiveWorkspaceProject = async (projectId) => {

@@ -32,7 +32,7 @@ from gridfs.errors import NoFile
 from ...db import get_database
 from ...task_assignees import list_task_assignees
 from ...Auth.role_permissions import (
-    AdminOnlyDeletePermission,
+    get_effective_role,
     RoleCapabilityPermission,
     RoleModulePermission,
     TaskDetailRolePermission,
@@ -40,8 +40,13 @@ from ...Auth.role_permissions import (
 )
 from ...project_access import (
     accessible_project_ids,
+    exclude_trashed_project_sprints,
+    exclude_trashed_project_tasks,
+    get_accessible_projects,
     is_project_admin,
-    require_admin,
+    project_member_identities,
+    project_is_trashed,
+    require_project_management_access,
     require_project_access,
     task_project_id,
 )
@@ -72,7 +77,39 @@ class RoleProtectedAPIView(APIView):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         if is_project_admin(request.user):
+            for key, model in (("sprint_id", Sprint), ("task_id", Task)):
+                object_id = kwargs.get(key)
+                obj = model.objects.filter(pk=object_id).first() if object_id else None
+                project_id = (
+                    task_project_id(obj) if model is Task else getattr(obj, "project_id", "")
+                )
+                if project_id and project_is_trashed(project_id):
+                    from rest_framework.exceptions import NotFound
+
+                    raise NotFound("This item belongs to a trashed project.")
+            project_id = (
+                request.data.get("project_id")
+                or request.data.get("projectId")
+                or request.query_params.get("project_id")
+            )
+            if project_id and project_is_trashed(project_id):
+                from rest_framework.exceptions import PermissionDenied
+
+                raise PermissionDenied("This project is in Trash.")
+            sprint_id = request.data.get("sprint_id") or request.data.get("sprintId")
+            sprint = (
+                Sprint.objects.filter(pk=sprint_id).first()
+                if sprint_id and str(sprint_id).casefold() != "backlog"
+                else None
+            )
+            if sprint and project_is_trashed(sprint.project_id):
+                from rest_framework.exceptions import PermissionDenied
+
+                raise PermissionDenied("This sprint belongs to a trashed project.")
             return
+
+        is_write = request.method not in {"GET", "HEAD", "OPTIONS"}
+        is_team_lead = get_effective_role(request.user) == "team_lead"
 
         model_targets = (
             ("sprint_id", Sprint),
@@ -87,6 +124,8 @@ class RoleProtectedAPIView(APIView):
                         task_project_id(obj) if model is Task else obj.project_id
                     )
                     require_project_access(request.user, project_id)
+                    if is_write and is_team_lead:
+                        require_project_management_access(request.user, project_id)
 
         for key, model in (("view_id", BoardView), ("column_id", BoardColumn)):
             object_id = kwargs.get(key)
@@ -94,17 +133,41 @@ class RoleProtectedAPIView(APIView):
                 obj = model.objects.filter(pk=object_id).select_related("board").first()
                 if obj is not None:
                     self.require_board_access(request.user, obj.board_id)
+                    if (
+                        is_write
+                        and is_team_lead
+                        and getattr(self, "role_capabilities", {}).get(request.method)
+                        == "manage_board"
+                    ):
+                        self.require_board_management_access(request.user, obj.board_id)
 
         board_id = kwargs.get("board_id")
         if board_id is None and request.method in {"POST", "PUT", "PATCH"}:
             board_id = request.data.get("board_id")
+        if board_id is None and request.method in {"GET", "HEAD"}:
+            board_id = request.query_params.get("board_id")
         supplied_project_id = (
             request.data.get("project_id") or request.data.get("projectId")
             if request.method in {"POST", "PUT", "PATCH"}
             else None
         )
-        if board_id is not None and not supplied_project_id:
+        if board_id is not None and (
+            not supplied_project_id
+            or (
+                is_write
+                and is_team_lead
+                and getattr(self, "role_capabilities", {}).get(request.method)
+                == "manage_board"
+            )
+        ):
             self.require_board_access(request.user, board_id)
+            if (
+                is_write
+                and is_team_lead
+                and getattr(self, "role_capabilities", {}).get(request.method)
+                == "manage_board"
+            ):
+                self.require_board_management_access(request.user, board_id)
 
         for key in ("project_id",):
             project_id = request.query_params.get(key)
@@ -118,6 +181,8 @@ class RoleProtectedAPIView(APIView):
                     raise PermissionDenied("A project assignment is required.")
             if project_id:
                 require_project_access(request.user, project_id)
+                if is_write and is_team_lead:
+                    require_project_management_access(request.user, project_id)
 
         if request.method in {"POST", "PUT", "PATCH"}:
             sprint_id = request.data.get("sprint_id") or request.data.get("sprintId")
@@ -125,6 +190,10 @@ class RoleProtectedAPIView(APIView):
                 sprint = Sprint.objects.filter(pk=sprint_id).first()
                 if sprint is not None:
                     require_project_access(request.user, sprint.project_id)
+                    if is_write and is_team_lead:
+                        require_project_management_access(
+                            request.user, sprint.project_id
+                        )
 
         asset_id = kwargs.get("asset_id")
         task_id = request.query_params.get("task_id")
@@ -136,7 +205,10 @@ class RoleProtectedAPIView(APIView):
         if task_id:
             task = Task.objects.filter(pk=task_id).first()
             if task is not None:
-                require_project_access(request.user, task_project_id(task))
+                project_id = task_project_id(task)
+                require_project_access(request.user, project_id)
+                if is_write and is_team_lead:
+                    require_project_management_access(request.user, project_id)
             elif asset_id:
                 from rest_framework.exceptions import PermissionDenied
 
@@ -157,7 +229,33 @@ class RoleProtectedAPIView(APIView):
             raise PermissionDenied("You do not have access to this project.")
 
     @staticmethod
+    def require_board_management_access(user, board_id):
+        board = Board.objects.filter(pk=board_id).first()
+        if board is None:
+            return
+        project_ids = {
+            task_project_id(task)
+            for task in board.tasks.select_related("sprint").all()
+            if task_project_id(task)
+        }
+        project_ids.update(
+            project_id
+            for project_id in board.sprints.values_list("project_id", flat=True)
+            if project_id
+        )
+        if not project_ids:
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("This board is not assigned to a project.")
+        for project_id in project_ids:
+            require_project_management_access(user, project_id)
+
+    @staticmethod
     def scoped_queryset(user, queryset):
+        if queryset.model is Task:
+            queryset = exclude_trashed_project_tasks(queryset)
+        elif queryset.model is Sprint:
+            queryset = exclude_trashed_project_sprints(queryset)
         project_ids = accessible_project_ids(user)
         if project_ids is None:
             return queryset
@@ -330,7 +428,6 @@ class SprintDatesUpdateView(RoleProtectedAPIView):
     """
     @extend_schema(summary="Update sprint dates and duration", request=SprintDatesSerializer)
     def put(self, request, sprint_id):
-        require_admin(request.user)
         sprint = get_object_or_404(Sprint, pk=sprint_id)
         serializer = SprintDatesSerializer(data=request.data)
         if serializer.is_valid():
@@ -358,7 +455,6 @@ class SprintGoalsUpdateView(RoleProtectedAPIView):
     """
     @extend_schema(summary="Update sprint goals", request=SprintGoalSerializer)
     def put(self, request, sprint_id):
-        require_admin(request.user)
         sprint = get_object_or_404(Sprint, pk=sprint_id)
         serializer = SprintGoalSerializer(data=request.data)
         if serializer.is_valid():
@@ -396,7 +492,6 @@ class SprintDetailView(RoleProtectedAPIView):
         IsAuthenticated,
         RoleModulePermission,
         RoleCapabilityPermission,
-        AdminOnlyDeletePermission,
     ]
     role_capabilities = {
         "GET": "view_tasks",
@@ -412,7 +507,6 @@ class SprintDetailView(RoleProtectedAPIView):
         )
 
     def patch(self, request, sprint_id):
-        require_admin(request.user)
         sprint = get_object_or_404(Sprint, pk=sprint_id)
         data = request.data.copy()
         if "dates" in data and "duration_text" not in data:
@@ -677,7 +771,17 @@ class UserListView(RoleProtectedAPIView):
     """
     @extend_schema(summary="Retrieve user list for assignee/filter dropdowns", responses={200: UserSerializer(many=True)})
     def get(self, request):
-        return Response(list_task_assignees(UserSerializer), status=status.HTTP_200_OK)
+        allowed_identities = None
+        if not is_project_admin(request.user):
+            allowed_identities = {
+                identity
+                for project in get_accessible_projects(request.user) or []
+                for identity in project_member_identities(project)
+            }
+        return Response(
+            list_task_assignees(UserSerializer, allowed_identities),
+            status=status.HTTP_200_OK,
+        )
 
 
 # ==============================================================================
@@ -1259,8 +1363,8 @@ class TaskDetailView(RoleProtectedAPIView):
     def delete(self, request, task_id):
         task = get_object_or_404(Task, pk=task_id)
         self.check_object_permissions(request, task)
-        task.delete()
-        return Response({"message": f"Task {task_id} deleted successfully"}, status=status.HTTP_204_NO_CONTENT)
+        task.soft_delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class TaskMoveView(RoleProtectedAPIView):
@@ -1301,7 +1405,14 @@ class TaskBatchUpdateView(RoleProtectedAPIView):
                 {"error": "taskIds and updates are required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        tasks = list(Task.objects.filter(pk__in=task_ids).select_related("board", "sprint", "owner"))
+        tasks = list(
+            self.scoped_queryset(
+                request.user,
+                Task.objects.filter(pk__in=task_ids).select_related(
+                    "board", "sprint", "owner"
+                ),
+            )
+        )
         if len(tasks) != len(set(map(str, task_ids))):
             return Response(
                 {"error": "One or more tasks were not found."},

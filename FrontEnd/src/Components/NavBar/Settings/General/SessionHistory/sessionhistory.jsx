@@ -7,6 +7,7 @@ import {
   CalendarDays,
 } from "lucide-react";
 import authApi from "../../../../Auth/authApi";
+import { getAppPath } from "../../../../../appPath.js";
 import "./sessionhistory.css";
 
 /*
@@ -466,7 +467,7 @@ const SessionHistoryPage = ({ onLogout }) => {
     if (typeof onLogout === "function") {
       onLogout();
     } else {
-      window.location.assign("/signin");
+      window.location.assign(getAppPath("/signin"));
     }
   };
 

@@ -1217,10 +1217,27 @@ input {
 
 .project-progress-bar {
   height: 100%;
+  position: relative;
+  overflow: hidden;
   border-radius: 999px;
   background: linear-gradient(90deg, #6366f1 0%, #a855f7 50%, #38bdf8 100%);
   transition: width 1.2s cubic-bezier(0.16, 1, 0.3, 1);
   box-shadow: 0 0 10px rgba(99, 102, 241, 0.5);
+}
+
+.project-progress-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.48), transparent);
+  animation: sprint-progress-running-light 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes sprint-progress-running-light {
+  from { transform: translateX(-105%); }
+  to { transform: translateX(250%); }
 }
 
 .tab-placeholder {
@@ -1605,6 +1622,7 @@ input {
   .profile-hero,
   .profile-page button,
   .profile-page input,
+  .project-progress-bar::after,
   .profile-avatar:hover,
   .profile-change-animation .profile-hero,
   .profile-change-animation .profile-card {

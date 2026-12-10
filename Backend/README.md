@@ -38,6 +38,44 @@ in `Backend/.env` to deliver invitation and password-reset emails. SMTP is the
 default email backend; set `EMAIL_BACKEND` to Django's console backend only for
 development where delivery is intentionally disabled.
 
+Nexus accounts are stored in MongoDB's `users` collection. To create the initial
+Admin from the repository root, run `npm run createsuperuser` and follow the
+prompts, including the Employee ID. Alternatively, run
+`Backend\.venv\Scripts\python.exe Backend\manage.py createsuperuser` from the
+repository root. This one-time bootstrap creates or promotes
+that account and demotes any other stored Admin accounts. Later invocations cannot
+assign Admin to another Employee ID; use the Admin approval workflow for future
+role changes. Do not use Django's separate `auth_user` account for Nexus login.
+
+New signups and invitations create Employee accounts. Employees may request Admin
+or Team Lead access from Profile → Request Access; only an existing Admin can
+approve or reject those requests. Role requests and project access requests are
+stored in `access_requests`, and an approved role is persisted to the user's
+MongoDB record. A user's role cannot be changed through the People or invitation
+APIs.
+Admins can update Employee and Team Lead profile details from the Admin people
+profile. The `PATCH /api/people/<user_id>/` endpoint is restricted to Admins for
+profile changes; role changes remain approval-only, and email/login identity is not
+editable through this profile endpoint.
+
+Team Leads can request view-only access to another project; this does not allow
+them to change that project's sprints, tasks, or reports. Team Leads can manage
+only projects where they are assigned as lead or owner, including updating those
+projects' descriptions. The Admin project overview
+combines project, sprint, and task data from both the Backlog and Active Sprint
+stores. Its `/api/projects/admin-overview/` response includes project, sprint, and
+task status counts, project-member sprint performance, and a progress timeline based
+only on dated EOD reports with an entered progress value; it does not reconstruct
+historical task status.
+
+The Admin-only global search endpoint is `/api/admin/search/` (`q` query parameter)
+and returns matching projects, people, sprints, and tasks without returning password
+or token fields. Project managers can inspect current and eligible project members
+at `/api/projects/<project_id>/members/`; POST adds an existing active user and
+DELETE removes that user's project membership. Team Leads can add Employees only.
+Removing a member updates project assignments only; it does not delete the user's
+account, tasks, reports, or other project records.
+
 `Backend/.env` is not included in the repository; copy `.env.example` and replace
 `your-account@gmail.com` with the Gmail account that will send mail. For Gmail,
 enable 2-Step Verification and create a Google App Password; put that App Password
@@ -59,6 +97,13 @@ records into MongoDB after applying migrations, run
 skips expired session data, refuses conflicting accounts or unmigrated group
 assignments, and can be rerun safely. Use `--sqlite-path` if the old database is
 elsewhere.
+
+Projects and tasks deleted by Admins or authorized Team Leads, and deleted Inbox
+notifications, remain in Trash for 30 days. Schedule
+`python manage.py cleanup_trash` with the deployment platform's recurring-job
+service (for example, every 15 minutes) so expired records, notification
+attachments, and dependent data are permanently removed. The Trash and Inbox
+APIs also purge expired entries when their lists are opened.
 
 ## Structure
 

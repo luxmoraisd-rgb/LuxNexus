@@ -19,7 +19,6 @@ import {
   X,
   LogOut,
   Loader2,
-  Bell,
   Sparkles,
   Clock,
   ShieldCheck,
@@ -29,7 +28,6 @@ import "./profilepage.css";
 import LanguageRegionPage from "../Settings/General/LanguageRegion/languageregion";
 import ChangePassword from "../Settings/General/ChangePassword/changepass";
 import SessionHistoryPage from "../Settings/General/SessionHistory/sessionhistory";
-import { NotificationSettingsPanel } from "../Settings/Notification/notifysettings";
 import profileApi, { getLocalFallbackProfile } from "./profileApi";
 import {
   getStoredProjectKey,
@@ -91,7 +89,7 @@ Profile.Sidebar = ({ activeTab, setActiveTab, profile = {}, projectKey = "LUX" }
 
         <button
           className={`sidebar-item settings-parent ${settingsOpen ? "active" : ""}`}
-          onClick={() => setActiveTab(settingsOpen ? "personal" : "notifications")}
+          onClick={() => setActiveTab(settingsOpen ? "personal" : "timezone")}
           aria-expanded={settingsOpen}
         >
           <div className="sidebar-item-icon-wrap">
@@ -104,7 +102,6 @@ Profile.Sidebar = ({ activeTab, setActiveTab, profile = {}, projectKey = "LUX" }
         {settingsOpen && (
           <nav className="profile-subsidebar" aria-label="General settings">
             {[
-              { id: "notifications", label: "Notification settings", icon: <Bell size={17} /> },
               { id: "timezone", label: "Time Zone", icon: <Globe2 size={17} /> },
               { id: "password", label: "Password", icon: <Lock size={17} /> },
               { id: "session", label: "Session history", icon: <List size={17} /> },
@@ -252,36 +249,40 @@ const ProfileHero = ({ profile, onUpdate, onPhotoUpload, isSaving }) => {
     };
   }, [isPhotoPreviewOpen]);
 
-  const saveName = () => {
+  const saveName = async () => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    onUpdate({ ...profile, name: trimmed });
-    setEditing(false);
+    if (await onUpdate({ ...profile, name: trimmed })) {
+      setEditing(false);
+    }
   };
 
-  const saveJobTitle = () => {
-    onUpdate({ ...profile, jobTitle: jobTitle.trim() });
-    setEditingJobTitle(false);
+  const saveJobTitle = async () => {
+    if (await onUpdate({ ...profile, jobTitle: jobTitle.trim() })) {
+      setEditingJobTitle(false);
+    }
   };
 
-  const saveMobile = () => {
+  const saveMobile = async () => {
     if (mobileError || !/^[0-9]{0,10}$/.test(mobile)) {
       setMobileError("Enter a mobile number with up to 10 digits.");
       return;
     }
-    onUpdate({ ...profile, mobile: mobile.trim() });
-    setEditingMobile(false);
+    if (await onUpdate({ ...profile, mobile: mobile.trim() })) {
+      setEditingMobile(false);
+    }
   };
 
-  const saveEmployeeId = () => {
+  const saveEmployeeId = async () => {
     const trimmed = employeeId.trim().toUpperCase();
     if (!/^LUX-SD-(CHN|BNG|HYD)-(?:00[1-9]|0[1-9]\d|[1-9]\d{2})$/.test(trimmed)) {
       setEmployeeIdError("Employee ID number must be from 001 to 999.");
       return;
     }
-    onUpdate({ ...profile, employee_id: trimmed });
-    setEmployeeIdError("");
-    setEditingEmployeeId(false);
+    if (await onUpdate({ ...profile, employee_id: trimmed })) {
+      setEmployeeIdError("");
+      setEditingEmployeeId(false);
+    }
   };
 
   const handlePhotoUpload = (event) => {
@@ -527,7 +528,7 @@ const ProfileHero = ({ profile, onUpdate, onPhotoUpload, isSaving }) => {
                     aria-describedby={mobileError ? "mobile-number-error" : undefined}
                     autoFocus
                   />
-                  <button type="button" onClick={saveMobile} aria-label="Save mobile number" title="Save">
+                  <button type="button" onClick={saveMobile} disabled={isSaving} aria-label="Save mobile number" title="Save">
                     <Check size={15} />
                   </button>
                   <button
@@ -653,9 +654,10 @@ const ProfilePersonalDetails = ({ profile, onUpdate, isSaving }) => {
     }
   }, []);
 
-  const saveLocation = () => {
-    onUpdate({ ...profile, location: locationInput.trim() });
-    setEditingLocation(false);
+  const saveLocation = async () => {
+    if (await onUpdate({ ...profile, location: locationInput.trim() })) {
+      setEditingLocation(false);
+    }
   };
 
   return (
@@ -814,7 +816,7 @@ const ProfileProjectSummaryCard = ({ tasks = [], projectKey = "LUX" }) => {
         <div className="project-progress-track">
           <div
             className="project-progress-bar"
-            style={{ width: `${Math.max(4, completionPercentage)}%` }}
+            style={{ width: `${completionPercentage}%` }}
           />
         </div>
       </div>
@@ -822,7 +824,7 @@ const ProfileProjectSummaryCard = ({ tasks = [], projectKey = "LUX" }) => {
   );
 };
 
-Profile.TabContent = ({ activeTab, theme, onThemeChange, onLogout, currentUser }) => {
+Profile.TabContent = ({ activeTab, onLogout, currentUser }) => {
   const titles = {
     timezone: "Time Zone",
     password: "Password",
@@ -830,18 +832,9 @@ Profile.TabContent = ({ activeTab, theme, onThemeChange, onLogout, currentUser }
   };
 
   if (activeTab === "personal") return null;
-  if (activeTab === "notifications") {
-    return (
-      <div className="profile-settings-section">
-        <NotificationSettingsPanel theme={theme} isStandalone={true} />
-      </div>
-    );
-  }
   if (activeTab === "timezone") return <LanguageRegionPage />;
   if (activeTab === "password") return <ChangePassword />;
   if (activeTab === "session") return <SessionHistoryPage onLogout={onLogout} currentUser={currentUser} />;
-
-
   return (
     <div className="tab-placeholder">
       <h2>{titles[activeTab]}</h2>
@@ -1014,10 +1007,29 @@ const ProfilePage = ({
 
   // Update profile handler (persists via API and storage)
   const updateProfile = async (updatedProfile) => {
+    const editableFields = [
+      "name",
+      "jobTitle",
+      "mobile",
+      "location",
+      "birthday",
+      "bio",
+      "employee_id",
+    ];
+    const changedFields = Object.fromEntries(
+      editableFields
+        .filter((field) =>
+          Object.prototype.hasOwnProperty.call(updatedProfile, field) &&
+          updatedProfile[field] !== profile[field]
+        )
+        .map((field) => [field, updatedProfile[field]])
+    );
+    if (!Object.keys(changedFields).length) return true;
+
     setIsSaving(true);
     try {
-      const res = await profileApi.updateProfile(updatedProfile);
-      const saved = res.data || updatedProfile;
+      const res = await profileApi.updateProfile(changedFields);
+      const saved = res.data || { ...profile, ...changedFields };
       setProfile(saved);
       if (saved.name && onProfileNameChange) {
         onProfileNameChange(saved.name);
@@ -1030,6 +1042,7 @@ const ProfilePage = ({
         message: "Profile updated successfully!",
       });
       setIsProfileAnimating(true);
+      return true;
     } catch (err) {
       console.error("Profile update failed:", err);
       setNotification({
@@ -1040,6 +1053,7 @@ const ProfilePage = ({
           err.message ||
           "Failed to update profile.",
       });
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -1140,8 +1154,6 @@ const ProfilePage = ({
                 <div key={activeTab} className="profile-tab-pane settings-tab-pane">
                   <Profile.TabContent
                     activeTab={activeTab}
-                    theme={theme}
-                    onThemeChange={onThemeChange}
                     onLogout={onLogout}
                     currentUser={currentUser}
                   />

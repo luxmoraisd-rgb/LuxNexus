@@ -10,7 +10,7 @@ from docx import Document
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone as django_timezone
 from django.urls import resolve
 from rest_framework.exceptions import PermissionDenied
@@ -39,6 +39,7 @@ from .Reporting.views.reports import (
     _available_options,
     _default_report_assignment,
     _eod_comment_reports,
+    _scope_report_rows,
     _report_sprint_project_id,
 )
 from .ActiveSprint.serializers.serializer import TaskSerializer as ActiveSprintTaskSerializer
@@ -47,6 +48,7 @@ from .Backlog.serializers.serializer import (
     TaskSerializer as BacklogTaskSerializer,
     UserSerializer as BacklogUserSerializer,
 )
+from .Backlog.models import Board as BacklogBoard, Sprint as BacklogSprint
 from .task_assignees import list_task_assignees
 from .Inbox.notifications import notify_project_activity, notify_project_comment
 
@@ -198,8 +200,9 @@ class PeopleMemberFormattingTests(SimpleTestCase):
 
     @override_settings(NEXUS_ADMIN_EMAILS=frozenset({"admin@example.com"}))
     @patch("AppCore.People.views.get_database")
+    @patch("AppCore.People.views._completed_task_counts", return_value={})
     def test_people_list_marks_employee_id_edit_access_for_configured_admin(
-        self, get_database
+        self, completed_task_counts, get_database
     ):
         admin = MongoUser(
             id=ObjectId(),
@@ -212,9 +215,11 @@ class PeopleMemberFormattingTests(SimpleTestCase):
         client = APIClient()
         client.force_authenticate(user=admin)
         database = get_database.return_value
+        member_id = ObjectId()
+        completed_task_counts.return_value = {str(member_id): 4}
         database.users.find.return_value.sort.return_value = [
             {
-                "_id": ObjectId(),
+                "_id": member_id,
                 "username": "member",
                 "email": "member@example.com",
                 "employee_id": "LUX-SD-CHN-007",
@@ -225,6 +230,7 @@ class PeopleMemberFormattingTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data[0]["employeeId"], "LUX-SD-CHN-007")
+        self.assertEqual(response.data[0]["tasksCount"], 4)
         self.assertTrue(response.data[0]["can_edit_employee_id"])
 
 
@@ -344,6 +350,234 @@ class PeopleEmployeeIdUpdateTests(SimpleTestCase):
         database.users.update_one.assert_not_called()
 
     @patch("AppCore.People.views.get_database")
+    def test_non_admin_cannot_edit_member_profile_fields(self, get_database):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            f"/api/people/{self.target_id}/",
+            {"name": "Changed Name", "department": "Engineering"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        get_database.return_value.users.find_one.assert_not_called()
+        get_database.return_value.users.update_one.assert_not_called()
+
+    @patch("AppCore.People.views.get_database")
+    def test_admin_can_edit_employee_and_team_lead_profile_fields(self, get_database):
+        self.client.force_authenticate(user=self.admin)
+        database = get_database.return_value
+        database.users.find_one.side_effect = [
+            {
+                "_id": self.target_id,
+                "username": "member",
+                "employee_id": "LUX-SD-CHN-021",
+                "role": "team_lead",
+            },
+            {
+                "_id": self.target_id,
+                "username": "member",
+                "email": "member@example.com",
+                "first_name": "Updated",
+                "last_name": "Name",
+                "role": "team_lead",
+                "profile": {
+                    "jobTitle": "Engineering Lead",
+                    "department": "Engineering",
+                    "location": "Bengaluru",
+                    "phone": "+91 9876543210",
+                    "bio": "Leads the platform team.",
+                },
+            },
+        ]
+
+        response = self.client.patch(
+            f"/api/people/{self.target_id}/",
+            {
+                "name": "Updated Name",
+                "jobTitle": "Engineering Lead",
+                "department": "Engineering",
+                "location": "Bengaluru",
+                "phone": "+91 9876543210",
+                "bio": "Leads the platform team.",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["name"], "Updated Name")
+        self.assertEqual(response.data["role"], "team_lead")
+        self.assertEqual(response.data["phone"], "+91 9876543210")
+        updates = database.users.update_one.call_args.args[1]["$set"]
+        self.assertEqual(updates["first_name"], "Updated")
+        self.assertEqual(updates["last_name"], "Name")
+        self.assertEqual(updates["profile.jobTitle"], "Engineering Lead")
+        self.assertEqual(updates["profile.department"], "Engineering")
+        self.assertEqual(updates["profile.location"], "Bengaluru")
+        self.assertEqual(updates["profile.phone"], "+91 9876543210")
+        self.assertEqual(updates["profile.bio"], "Leads the platform team.")
+
+    @patch("AppCore.People.views.get_database")
+    def test_admin_can_save_name_and_employee_id_without_optional_fields(
+        self, get_database
+    ):
+        self.client.force_authenticate(user=self.admin)
+        database = get_database.return_value
+        database.users.find_one.side_effect = [
+            {"_id": self.target_id, "username": "member"},
+            None,
+            {
+                "_id": self.target_id,
+                "username": "member",
+                "first_name": "Maya",
+                "last_name": "Devi",
+                "employee_id": "LUX-SD-CHN-001",
+                "profile": {},
+            },
+        ]
+
+        response = self.client.patch(
+            f"/api/people/{self.target_id}/",
+            {
+                "name": "Maya Devi",
+                "employeeId": "LUX-SD-CHN-001",
+                "email": "",
+                "jobTitle": "",
+                "location": "",
+                "phone": "",
+                "bio": "",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["name"], "Maya Devi")
+        updates = database.users.update_one.call_args.args[1]["$set"]
+        self.assertEqual(updates["employee_id"], "LUX-SD-CHN-001")
+        self.assertEqual(updates["first_name"], "Maya")
+        self.assertEqual(updates["last_name"], "Devi")
+        self.assertNotIn("email", updates)
+
+    @patch("AppCore.People.views.get_database")
+    def test_member_details_require_employee_id_when_none_is_assigned(
+        self, get_database
+    ):
+        self.client.force_authenticate(user=self.admin)
+        database = get_database.return_value
+        database.users.find_one.return_value = {
+            "_id": self.target_id,
+            "username": "member",
+        }
+
+        response = self.client.patch(
+            f"/api/people/{self.target_id}/",
+            {"name": "Maya Devi"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["employeeId"], "Employee ID is required.")
+        database.users.update_one.assert_not_called()
+
+    @patch("AppCore.People.views.get_database")
+    def test_member_details_reject_blank_employee_id(self, get_database):
+        self.client.force_authenticate(user=self.admin)
+        database = get_database.return_value
+        database.users.find_one.return_value = {
+            "_id": self.target_id,
+            "username": "member",
+        }
+
+        response = self.client.patch(
+            f"/api/people/{self.target_id}/",
+            {"employeeId": ""},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["employeeId"], "Employee ID is required.")
+        database.users.update_one.assert_not_called()
+
+    @patch("AppCore.People.views.get_database")
+    def test_member_details_reject_blank_full_name(self, get_database):
+        self.client.force_authenticate(user=self.admin)
+        database = get_database.return_value
+        database.users.find_one.return_value = {
+            "_id": self.target_id,
+            "username": "member",
+        }
+
+        response = self.client.patch(
+            f"/api/people/{self.target_id}/",
+            {"name": " ", "employeeId": "LUX-SD-CHN-001"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("name", response.data)
+        database.users.update_one.assert_not_called()
+
+    @patch("AppCore.People.views.get_database")
+    def test_admin_email_is_lowercased_and_optional(self, get_database):
+        self.client.force_authenticate(user=self.admin)
+        database = get_database.return_value
+        database.users.find_one.side_effect = [
+            {
+                "_id": self.target_id,
+                "username": "member",
+                "employee_id": "LUX-SD-CHN-021",
+            },
+            None,
+            {
+                "_id": self.target_id,
+                "username": "member",
+                "employee_id": "LUX-SD-CHN-021",
+                "email": "maya@example.com",
+            },
+        ]
+
+        response = self.client.patch(
+            f"/api/people/{self.target_id}/",
+            {"email": "MAYA@EXAMPLE.COM"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(
+            database.users.update_one.call_args.args[1]["$set"]["email"],
+            "maya@example.com",
+        )
+
+    @patch("AppCore.People.views.get_database")
+    def test_admin_rejects_invalid_email_phone_and_oversized_bio(
+        self, get_database
+    ):
+        self.client.force_authenticate(user=self.admin)
+        database = get_database.return_value
+        database.users.find_one.return_value = {
+            "_id": self.target_id,
+            "username": "member",
+            "employee_id": "LUX-SD-CHN-021",
+        }
+
+        for field, value in (
+            ("email", "not-an-email"),
+            ("phone", "5123456789"),
+            ("phone", "987654321"),
+            ("phone", "+91 98765432101"),
+            ("bio", "b" * 65),
+        ):
+            with self.subTest(field=field, value=value):
+                response = self.client.patch(
+                    f"/api/people/{self.target_id}/",
+                    {field: value},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 400, response.data)
+
+        database.users.update_one.assert_not_called()
+
+    @patch("AppCore.People.views.get_database")
     def test_admin_cannot_assign_employee_id_number_already_in_use(
         self, get_database
     ):
@@ -454,7 +688,7 @@ class TaskAssigneeTests(SimpleTestCase):
 @override_settings(NEXUS_ADMIN_EMAILS=frozenset({"admin@example.com"}))
 class PeopleInvitationRevokeTests(SimpleTestCase):
     @patch("AppCore.People.views.get_database")
-    def test_all_roles_can_revoke_invitations(self, get_database):
+    def test_only_admins_can_revoke_invitations(self, get_database):
         database = get_database.return_value
         database.team_invitations.count_documents.return_value = 2
         for role, email in (
@@ -475,16 +709,17 @@ class PeopleInvitationRevokeTests(SimpleTestCase):
                 response = client.delete(
                     "/api/people/invitations/person%40example.com/"
                 )
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(
-                    response.json(),
-                    {
-                        "message": "Invitation for person@example.com revoked",
-                        "pendingInvitations": 2,
-                    },
-                )
+                self.assertEqual(response.status_code, 200 if role == "admin" else 403)
+                if role == "admin":
+                    self.assertEqual(
+                        response.json(),
+                        {
+                            "message": "Invitation for person@example.com revoked",
+                            "pendingInvitations": 2,
+                        },
+                    )
 
-        self.assertEqual(database.team_invitations.delete_one.call_count, 3)
+        self.assertEqual(database.team_invitations.delete_one.call_count, 1)
         database.team_invitations.delete_one.assert_called_with(
             {"email": "person@example.com"}
         )
@@ -493,7 +728,7 @@ class PeopleInvitationRevokeTests(SimpleTestCase):
         self.assertEqual(count_filter["accepted_at"], {"$exists": False})
 
     @patch("AppCore.People.views.get_database")
-    def test_all_roles_can_add_people(self, get_database):
+    def test_only_admins_can_add_employee_accounts(self, get_database):
         database = get_database.return_value
         database.users.find_one.return_value = None
         database.users.insert_one.return_value.inserted_id = ObjectId()
@@ -518,9 +753,54 @@ class PeopleInvitationRevokeTests(SimpleTestCase):
                     {"email": f"new-{role}@example.com", "role": "user"},
                     format="json",
                 )
-                self.assertEqual(response.status_code, 201)
+                self.assertEqual(response.status_code, 201 if role == "admin" else 403)
 
-        self.assertEqual(database.users.insert_one.call_count, 3)
+        self.assertEqual(database.users.insert_one.call_count, 1)
+
+    @patch("AppCore.People.views.get_database")
+    def test_admin_cannot_assign_elevated_role_through_people_api(self, get_database):
+        admin = MongoUser(
+            id=ObjectId(),
+            username="admin",
+            email="admin@example.com",
+            first_name="Admin",
+            last_name="",
+            role="admin",
+        )
+        client = APIClient()
+        client.force_authenticate(user=admin)
+
+        response = client.post(
+            "/api/people/",
+            {"email": "lead@example.com", "role": "team_lead"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        get_database.return_value.users.insert_one.assert_not_called()
+
+    @patch("AppCore.People.views.get_database")
+    def test_employee_cannot_change_own_role_through_people_api(self, get_database):
+        employee_id = ObjectId()
+        employee = MongoUser(
+            id=employee_id,
+            username="employee",
+            email="employee@example.com",
+            first_name="Employee",
+            last_name="",
+            role="user",
+        )
+        client = APIClient()
+        client.force_authenticate(user=employee)
+
+        response = client.patch(
+            f"/api/people/{employee_id}/",
+            {"role": "admin"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        get_database.return_value.users.update_one.assert_not_called()
 
 
 class HealthCheckTests(SimpleTestCase):
@@ -569,7 +849,6 @@ class FrontendApiRouteTests(SimpleTestCase):
             "/api/profile/change-password/",
             "/api/change-password/",
             "/api/inbox/",
-            "/api/inbox/settings/",
             "/api/inbox/mark-all-read/",
             "/api/inbox/bulk/",
             "/api/backlog/tasks/",
@@ -959,8 +1238,8 @@ class FrontendApiRouteTests(SimpleTestCase):
         notifications.update_one.assert_not_called()
 
     @patch("AppCore.Inbox.views.get_database")
-    def test_notification_settings_return_defaults_for_new_users(self, get_database):
-        get_database.return_value.notification_settings.find_one.return_value = None
+    def test_notification_settings_endpoint_is_removed(self, get_database):
+        get_database.return_value.notifications.find_one.return_value = None
         user = MongoUser.from_document(
             {"_id": ObjectId(), "username": "inbox_user", "email": "inbox@example.com"}
         )
@@ -969,8 +1248,8 @@ class FrontendApiRouteTests(SimpleTestCase):
 
         response = client.get("/api/inbox/settings/")
 
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["mentions"])
+        self.assertEqual(response.status_code, 404)
+        get_database.return_value.notification_settings.find_one.assert_not_called()
 
 
 class MongoUserTests(SimpleTestCase):
@@ -1061,7 +1340,10 @@ class MongoAuthenticationTests(SimpleTestCase):
     def test_bearer_token_authenticates_mongo_user(self, get_database):
         user_id = ObjectId()
         database = get_database.return_value
-        database.tokens.find_one.return_value = {"user_id": str(user_id)}
+        database.tokens.find_one.return_value = {
+            "_id": ObjectId(),
+            "user_id": str(user_id),
+        }
         database.users.find_one.return_value = {
             "_id": user_id,
             "username": "nexus_user",
@@ -1081,6 +1363,103 @@ class MongoAuthenticationTests(SimpleTestCase):
         database.users.find_one.assert_called_once_with(
             {"_id": user_id, "is_active": True}
         )
+
+
+@override_settings(NEXUS_ADMIN_EMAILS=frozenset({"admin@example.com"}))
+class LoginModeTests(SimpleTestCase):
+    def perform_login(self, user_document, payload):
+        with patch("AppCore.Auth.views.login.get_database") as get_database:
+            with patch(
+                "AppCore.Auth.views.login.check_password",
+                return_value=True,
+            ):
+                with patch(
+                    "AppCore.Auth.views.login.create_token",
+                    return_value="access-token",
+                ) as create_token:
+                    with patch(
+                        "AppCore.Auth.views.login.get_client_ip",
+                        return_value="127.0.0.1",
+                    ):
+                        get_database.return_value.users.find_one.return_value = (
+                            user_document
+                        )
+                        response = APIClient().post(
+                            "/api/auth/login/",
+                            {
+                                "email": user_document["email"],
+                                "password": "valid-password",
+                                **payload,
+                            },
+                            format="json",
+                        )
+        return response, create_token
+
+    def test_admin_account_cannot_use_employee_login_mode(self):
+        response, create_token = self.perform_login(
+            {
+                "_id": ObjectId(),
+                "username": "nexus_admin",
+                "email": "admin@example.com",
+                "password_hash": "hashed-password",
+                "role": "admin",
+                "is_active": True,
+            },
+            {"login_mode": "employee"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        create_token.assert_not_called()
+
+    def test_employee_account_cannot_use_admin_login_mode(self):
+        response, create_token = self.perform_login(
+            {
+                "_id": ObjectId(),
+                "username": "nexus_employee",
+                "email": "employee@example.com",
+                "password_hash": "hashed-password",
+                "role": "user",
+                "is_active": True,
+            },
+            {"login_mode": "admin"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+        create_token.assert_not_called()
+
+    def test_configured_admin_can_sign_in_through_admin_mode(self):
+        response, create_token = self.perform_login(
+            {
+                "_id": ObjectId(),
+                "username": "nexus_admin",
+                "email": "admin@example.com",
+                "password_hash": "hashed-password",
+                "role": "admin",
+                "is_active": True,
+            },
+            {"login_mode": "admin"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["role"], "admin")
+        create_token.assert_called_once()
+
+    def test_employee_can_sign_in_through_employee_mode(self):
+        response, create_token = self.perform_login(
+            {
+                "_id": ObjectId(),
+                "username": "nexus_employee",
+                "email": "employee@example.com",
+                "password_hash": "hashed-password",
+                "role": "team_lead",
+                "is_active": True,
+            },
+            {"login_mode": "employee"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["role"], "team_lead")
+        create_token.assert_called_once()
 
 
 class LoginRememberMeTests(SimpleTestCase):
@@ -1155,18 +1534,11 @@ class SignupApiTests(SimpleTestCase):
 
     @patch("AppCore.Auth.views.signup._get_valid_invitation")
     @patch("AppCore.Auth.views.signup.get_database")
-    def test_signup_with_invitation_uses_the_invited_role(
+    def test_signup_rejects_an_invitation_with_elevated_role(
         self, get_database, get_valid_invitation
     ):
-        user_id = ObjectId()
         token = "a" * 43
-        database = get_database.return_value
-        database.users.find_one.return_value = None
-        database.team_invitations.find_one_and_update.return_value = {
-            "email": "lead@example.com",
-            "role": "team_lead",
-        }
-        database.users.insert_one.return_value.inserted_id = user_id
+        get_database.return_value.users.find_one.return_value = None
         get_valid_invitation.return_value = {
             "email": "lead@example.com",
             "role": "team_lead",
@@ -1187,10 +1559,12 @@ class SignupApiTests(SimpleTestCase):
             content_type="application/json",
         )
 
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["user"]["role"], "team_lead")
-        self.assertTrue(response.json()["invitation_accepted"])
-        self.assertEqual(database.users.insert_one.call_args.args[0]["role"], "team_lead")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json()["invitation_token"][0],
+            "Role access must be approved through the access request workflow.",
+        )
+        get_database.return_value.users.insert_one.assert_not_called()
 
     @patch("AppCore.Auth.views.signup.get_database")
     def test_signup_rejects_employee_id_with_an_unsupported_branch(self, get_database):
@@ -1312,12 +1686,12 @@ class TeamInvitationApiTests(SimpleTestCase):
         database = get_database.return_value
         response = self.client.post(
             "/api/auth/invitations/",
-            {"email": "new.user@example.com", "role": "team_lead"},
+            {"email": "new.user@example.com", "role": "user"},
             format="json",
         )
 
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["role"], "team_lead")
+        self.assertEqual(response.json()["role"], "user")
         saved_invitation = database.team_invitations.update_one.call_args.args[1]["$set"]
         self.assertEqual(saved_invitation["email"], "new.user@example.com")
         self.assertEqual(len(saved_invitation["token_hash"]), 64)
@@ -1326,22 +1700,11 @@ class TeamInvitationApiTests(SimpleTestCase):
         self.assertNotIn(saved_invitation["token_hash"], sent_message)
 
     @patch("AppCore.Auth.views.invitations.get_database")
-    def test_accept_invitation_assigns_role_only_to_invited_email(self, get_database):
+    def test_accept_invitation_rejects_an_elevated_role(self, get_database):
         token = "a" * 43
         database = get_database.return_value
         database.team_invitations.find_one.return_value = {
             "email": self.invitee.email,
-            "role": "team_lead",
-        }
-        database.team_invitations.find_one_and_update.return_value = {
-            "email": self.invitee.email,
-            "role": "team_lead",
-        }
-        database.users.find_one.return_value = {
-            "_id": self.invitee.id,
-            "username": self.invitee.username,
-            "email": self.invitee.email,
-            "first_name": "Invitee",
             "role": "team_lead",
         }
         self.client.force_authenticate(user=self.invitee)
@@ -1352,9 +1715,9 @@ class TeamInvitationApiTests(SimpleTestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["user"]["role"], "team_lead")
-        database.users.update_one.assert_called_once()
+        self.assertEqual(response.status_code, 403)
+        database.team_invitations.find_one_and_update.assert_not_called()
+        database.users.update_one.assert_not_called()
 
     @patch("AppCore.Auth.views.invitations.get_database")
     def test_accept_invitation_rejects_a_different_signed_in_email(self, get_database):
@@ -1376,7 +1739,7 @@ class TeamInvitationApiTests(SimpleTestCase):
 
     @patch("AppCore.Auth.views.invitations.send_mail", return_value=1)
     @patch("AppCore.Auth.views.invitations.get_database")
-    def test_team_lead_can_invite_an_elevated_role(
+    def test_team_lead_cannot_invite_an_elevated_role(
         self, get_database, send_mail
     ):
         team_lead = MongoUser(
@@ -1395,15 +1758,13 @@ class TeamInvitationApiTests(SimpleTestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["role"], "team_lead")
-        invitation = get_database.return_value.team_invitations.update_one.call_args.args[1]["$set"]
-        self.assertEqual(invitation["role"], "team_lead")
-        send_mail.assert_called_once()
+        self.assertEqual(response.status_code, 403)
+        get_database.return_value.team_invitations.update_one.assert_not_called()
+        send_mail.assert_not_called()
 
     @patch("AppCore.Auth.views.invitations.send_mail", return_value=1)
     @patch("AppCore.Auth.views.invitations.get_database")
-    def test_member_can_invite_a_team_lead(self, get_database, _send_mail):
+    def test_member_cannot_invite_a_team_lead(self, get_database, _send_mail):
         member = MongoUser(
             id=ObjectId(),
             username="member",
@@ -1420,10 +1781,8 @@ class TeamInvitationApiTests(SimpleTestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()["role"], "team_lead")
-        invitation = get_database.return_value.team_invitations.update_one.call_args.args[1]["$set"]
-        self.assertEqual(invitation["role"], "team_lead")
+        self.assertEqual(response.status_code, 403)
+        get_database.return_value.team_invitations.update_one.assert_not_called()
 
     @patch("AppCore.Auth.views.invitations.send_mail", return_value=1)
     @patch("AppCore.Auth.views.invitations.get_database")
@@ -1466,6 +1825,51 @@ class TeamInvitationApiTests(SimpleTestCase):
         database.team_invitations.delete_one.assert_called_once()
 
 
+@override_settings(NEXUS_ADMIN_EMAILS=frozenset({"admin@example.com"}))
+class AdminTeamInvitationAccessTests(SimpleTestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_employee_cannot_view_admin_invitations(self):
+        employee = MongoUser(
+            id=ObjectId(),
+            username="employee",
+            email="employee@example.com",
+            first_name="Employee",
+            last_name="",
+            role="user",
+        )
+        self.client.force_authenticate(user=employee)
+
+        response = self.client.get("/api/auth/admin/invitations/")
+
+        self.assertEqual(response.status_code, 403)
+
+    @patch("AppCore.Auth.views.invitations.send_mail", return_value=1)
+    @patch("AppCore.Auth.views.invitations.get_database")
+    def test_configured_admin_can_send_invitation_from_admin_area(
+        self, get_database, _send_mail
+    ):
+        admin = MongoUser(
+            id=ObjectId(),
+            username="admin",
+            email="admin@example.com",
+            first_name="Admin",
+            last_name="",
+            role="admin",
+        )
+        self.client.force_authenticate(user=admin)
+
+        response = self.client.post(
+            "/api/auth/admin/invitations/",
+            {"email": "new.employee@example.com", "role": "user"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        get_database.return_value.team_invitations.update_one.assert_called_once()
+
+
 class MongoProfileApiTests(SimpleTestCase):
     def setUp(self):
         self.user_id = ObjectId()
@@ -1491,22 +1895,29 @@ class MongoProfileApiTests(SimpleTestCase):
             "profile": {
                 "location": "Portland, Oregon",
                 "jobTitle": "Engineer",
+                "mobile": "9876543210",
             },
         }
 
         response = self.client.patch(
             "/api/auth/profile/",
-            {"location": "Portland, Oregon", "jobTitle": "Engineer"},
+            {
+                "location": "Portland, Oregon",
+                "jobTitle": "Engineer",
+                "mobile": "9876543210",
+            },
             format="json",
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["location"], "Portland, Oregon")
         self.assertEqual(response.data["jobTitle"], "Engineer")
+        self.assertEqual(response.data["mobile"], "9876543210")
         self.assertEqual(response.data["employee_id"], "LUX-SD-CHN-007")
         updates = database.users.update_one.call_args.args[1]["$set"]
         self.assertEqual(updates["profile.location"], "Portland, Oregon")
         self.assertEqual(updates["profile.jobTitle"], "Engineer")
+        self.assertEqual(updates["profile.mobile"], "9876543210")
 
     @override_settings(NEXUS_ADMIN_EMAILS=frozenset({"admin@example.com"}))
     @patch("AppCore.Auth.views.profile.get_database")
@@ -1637,7 +2048,7 @@ class MongoProfileApiTests(SimpleTestCase):
 
 
 @override_settings(NEXUS_ADMIN_EMAILS=frozenset({"admin@example.com"}))
-class RolePermissionTests(SimpleTestCase):
+class RolePermissionTests(TestCase):
     def test_role_permission_policy_restricts_member_sprint_and_task_creation(self):
         for role in ("admin", "team_lead", "user"):
             user = MongoUser(
@@ -1697,7 +2108,7 @@ class RolePermissionTests(SimpleTestCase):
             with self.subTest(role=role):
                 self.assertTrue(RoleCapabilityPermission().has_permission(request, view))
 
-    def test_only_configured_admin_can_delete_sprints(self):
+    def test_only_admin_can_delete_sprints(self):
         permission = AdminOnlyDeletePermission()
         view = object()
 
@@ -1705,7 +2116,7 @@ class RolePermissionTests(SimpleTestCase):
             ("admin", "admin@example.com", True),
             ("team_lead", "lead@example.com", False),
             ("user", "member@example.com", False),
-            ("admin", "unconfigured@example.com", False),
+            ("admin", "other-admin@example.com", True),
         ):
             request = APIRequestFactory().delete("/api/backlog/sprints/test-id/")
             request.user = MongoUser(
@@ -1731,6 +2142,9 @@ class RolePermissionTests(SimpleTestCase):
         self.assertTrue(permission.has_permission(read_request, view))
 
     def test_team_lead_cannot_edit_or_delete_sprints(self):
+        board = BacklogBoard.objects.create(name="Permission test board")
+        sprint = BacklogSprint.objects.create(board=board, name="Unassigned sprint")
+        sprint_id = str(sprint.id)
         client = APIClient()
         client.force_authenticate(
             user=MongoUser(
@@ -1743,36 +2157,26 @@ class RolePermissionTests(SimpleTestCase):
             )
         )
 
-        for path in (
-            "/api/backlog/sprints/0123456789abcdef01234567/",
-            "/api/all-sprints/sprints/0123456789abcdef01234567/",
-        ):
-            with self.subTest(path=path):
-                response = client.delete(path)
-                self.assertEqual(response.status_code, 403)
+        backlog_delete = client.delete(f"/api/backlog/sprints/{sprint_id}/")
+        self.assertEqual(backlog_delete.status_code, 403)
+        all_sprints_delete = client.delete(f"/api/all-sprints/sprints/{sprint_id}/")
+        self.assertEqual(all_sprints_delete.status_code, 404)
 
-        sprint_id = "0123456789abcdef01234567"
-        for view, method, data in (
-            (SprintDetailView(), "patch", {"name": "Changed sprint"}),
-            (SprintDatesUpdateView(), "put", {"duration_text": "June 1 - June 14"}),
-            (SprintGoalsUpdateView(), "put", {"goals": "Ship the release"}),
+        for method, path, data in (
+            ("patch", f"/api/backlog/sprints/{sprint_id}/", {"name": "Changed sprint"}),
+            (
+                "put",
+                f"/api/backlog/sprints/{sprint_id}/dates/",
+                {"duration_text": "June 1 - June 14"},
+            ),
+            (
+                "put",
+                f"/api/backlog/sprints/{sprint_id}/goals/",
+                {"goals": "Ship the release"},
+            ),
         ):
-            request = getattr(APIRequestFactory(), method)(
-                f"/api/backlog/sprints/{sprint_id}/",
-                data,
-                format="json",
-            )
-            request.user = MongoUser(
-                id=ObjectId(),
-                username="lead",
-                email="lead@example.com",
-                first_name="Team Lead",
-                last_name="",
-                role="team_lead",
-            )
-            with self.subTest(view=view.__class__.__name__):
-                with self.assertRaises(PermissionDenied):
-                    getattr(view, method)(request, sprint_id)
+            response = getattr(client, method)(path, data, format="json")
+            self.assertEqual(response.status_code, 403)
 
     def test_member_can_update_tasks_assigned_to_member(self):
         request = APIRequestFactory().patch(
@@ -1961,7 +2365,7 @@ class RolePermissionTests(SimpleTestCase):
             "Role access is fixed by the workspace policy.",
         )
 
-    def test_unconfigured_admin_is_treated_as_member(self):
+    def test_persisted_admin_role_is_used(self):
         unconfigured_admin = MongoUser(
             id=ObjectId(),
             username="other_admin",
@@ -1971,7 +2375,7 @@ class RolePermissionTests(SimpleTestCase):
             role="admin",
         )
 
-        self.assertEqual(get_effective_role(unconfigured_admin), "user")
+        self.assertEqual(get_effective_role(unconfigured_admin), "admin")
         self.assertTrue(has_role_permission(unconfigured_admin, "manage_portfolios"))
 
     def test_non_admin_cannot_change_role_permissions(self):
@@ -2531,10 +2935,22 @@ class EODReportTests(SimpleTestCase):
         self.assertEqual(options["assigned_project"], assigned_project)
         self.assertEqual(options["active_sprint"], active_sprint)
 
+    @patch(
+        "AppCore.Reporting.views.reports.accessible_project_ids",
+        return_value={"project-1"},
+    )
+    @patch(
+        "AppCore.Reporting.views.reports._report_sprint_project_id",
+        return_value="project-1",
+    )
     @patch("AppCore.Reporting.views.reports._eod_comment_reports", return_value=[])
     @patch("AppCore.Reporting.views.reports.get_eod_reports_collection")
     def test_admin_and_team_lead_can_export_daily_and_monthly_docx_tables(
-        self, get_reports, eod_comments
+        self,
+        get_reports,
+        eod_comments,
+        _report_sprint_project_id,
+        _accessible_project_ids,
     ):
         records = [
             {
@@ -2634,6 +3050,32 @@ class EODReportTests(SimpleTestCase):
                 self.assertIn("Reviewed UI", monthly_cells[5].text)
 
         eod_comments.assert_called()
+
+    @patch(
+        "AppCore.Reporting.views.reports.accessible_project_ids",
+        return_value={"led-project", "granted-project"},
+    )
+    def test_team_lead_report_rows_are_limited_to_accessible_projects(
+        self, _accessible_project_ids
+    ):
+        user = MongoUser(
+            id=ObjectId(),
+            username="report_lead",
+            email="lead@example.com",
+            first_name="Report",
+            last_name="Lead",
+            role="team_lead",
+        )
+        rows = [
+            {"id": "managed", "project_id": "led-project"},
+            {"id": "view-only", "project_id": "granted-project"},
+            {"id": "unassigned", "project_id": "other-project"},
+        ]
+
+        with patch("AppCore.Reporting.views.reports.get_database"):
+            visible = _scope_report_rows(user, rows)
+
+        self.assertEqual([row["id"] for row in visible], ["managed", "view-only"])
 
     def test_regular_member_cannot_export_reports(self):
         client = APIClient()
@@ -3178,6 +3620,7 @@ class EODReportTests(SimpleTestCase):
     def test_team_lead_can_edit_another_users_report_but_member_cannot(self):
         target_id = str(ObjectId())
         report_id = ObjectId()
+        project_id = str(ObjectId())
         report = {
             "_id": report_id,
             "created_by": target_id,
@@ -3185,9 +3628,24 @@ class EODReportTests(SimpleTestCase):
             "report_type": "daily",
             "report_date": "2026-10-27",
             "activity": "Initial comment",
+            "project_id": project_id,
+            "project": "Managed project",
             "source": "manual",
         }
-        with patch("AppCore.Reporting.views.reports.get_eod_reports_collection") as get_reports:
+        project = {
+            "_id": ObjectId(project_id),
+            "name": "Managed project",
+            "lead": "team_lead@example.com",
+        }
+        database = Mock()
+        database.projects.find.return_value = [project]
+        database.projects.find_one.return_value = project
+        database.access_requests.find.return_value = []
+        with (
+            patch("AppCore.project_access.get_database", return_value=database),
+            patch("AppCore.Reporting.views.reports.get_database", return_value=database),
+            patch("AppCore.Reporting.views.reports.get_eod_reports_collection") as get_reports,
+        ):
             get_reports.return_value.find_one.return_value = report
             for role, expected_status in (("user", 403), ("team_lead", 200)):
                 with self.subTest(role=role):

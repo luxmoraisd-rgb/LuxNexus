@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 
 from django.contrib.auth.hashers import make_password
-from django.conf import settings
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from rest_framework import status
@@ -59,10 +58,10 @@ class SignupView(APIView):
                     {"invitation_token": ["This invitation is invalid, expired, or addressed to a different email."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if invitation["role"] == "admin" and email not in settings.NEXUS_ADMIN_EMAILS:
+            if invitation["role"] != "user":
                 return Response(
-                    {"invitation_token": ["This invitation is not valid for a configured Admin identity."]},
-                    status=status.HTTP_400_BAD_REQUEST,
+                    {"invitation_token": ["Role access must be approved through the access request workflow."]},
+                    status=status.HTTP_403_FORBIDDEN,
                 )
 
         raw_name = (values.get("fullName") or values.get("name") or "").strip()
@@ -83,7 +82,7 @@ class SignupView(APIView):
             "password_hash": make_password(values["password"]),
             "first_name": raw_name,
             "last_name": "",
-            "role": invitation["role"] if invitation else "user",
+            "role": "user",
             "is_active": True,
             "created_at": now,
             "updated_at": now,

@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 from ...api_utils import validation_error
 from ...db import get_database
 from ...models import MongoUser
+from ..role_permissions import is_configured_admin
 from ..serializers import LoginSerializer
 from ..utils import create_token, get_client_ip, user_payload
 
@@ -25,9 +26,15 @@ class LoginView(APIView):
         identifier = (values.get("email") or "").strip() or (
             values.get("username") or ""
         ).strip()
-        query_field = "email" if "@" in identifier else "username"
         database = get_database()
-        user_document = database.users.find_one({query_field: identifier.lower()})
+        user_document = None
+        if identifier.upper().startswith("LUX-SD-"):
+            user_document = database.users.find_one(
+                {"employee_id": identifier.upper()}
+            )
+        query_field = "email" if "@" in identifier else "username"
+        if user_document is None:
+            user_document = database.users.find_one({query_field: identifier.lower()})
         if user_document is None:
             alternative = "username" if query_field == "email" else "email"
             user_document = database.users.find_one(
@@ -65,6 +72,17 @@ class LoginView(APIView):
             )
 
         user = MongoUser.from_document(user_document)
+        if values["login_mode"] == "admin" and not is_configured_admin(user):
+            return Response(
+                {"error": "These credentials are not authorized for Admin access."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if values["login_mode"] == "employee" and user.role == "admin":
+            return Response(
+                {"error": "Admin accounts must use the Admin login mode."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         client_ip = get_client_ip(request)
         user_agent = request.META.get("HTTP_USER_AGENT", "")
         token = create_token(

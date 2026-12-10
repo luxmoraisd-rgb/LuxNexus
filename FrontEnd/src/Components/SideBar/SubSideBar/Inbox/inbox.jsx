@@ -13,7 +13,6 @@ import {
   ArrowUpDown,
   Search,
   X,
-  Settings,
   RefreshCw,
   Send,
   Check,
@@ -271,17 +270,6 @@ function Inbox({ theme: propTheme }) {
     }
   };
 
-  // Preferences Modal State
-  const [showSettings, setShowSettings] = useState(false);
-  const [notifySettings, setNotifySettings] = useState({
-    tasks: true,
-    mentions: true,
-    sprints: true,
-    desktop: true,
-    digest: false,
-  });
-  const [isSavingSettings, setIsSavingSettings] = useState(false);
-
   // Toast banner alert
   const [statusToast, setStatusToast] = useState(null);
 
@@ -369,15 +357,6 @@ function Inbox({ theme: propTheme }) {
 
   useEffect(() => {
     fetchInboxData();
-
-    inboxApi
-      .getSettings()
-      .then((settings) => {
-        if (settings) {
-          setNotifySettings((prev) => ({ ...prev, ...settings }));
-        }
-      })
-      .catch(() => {});
   }, []);
 
   const handleRefresh = () => {
@@ -624,6 +603,8 @@ function Inbox({ theme: propTheme }) {
       showToast("Message moved to Trash");
     } catch (err) {
       console.warn("[Inbox] delete error:", err);
+      await fetchInboxData(true);
+      showToast("Unable to move this message to Trash");
     }
   };
 
@@ -641,6 +622,8 @@ function Inbox({ theme: propTheme }) {
       await inboxApi.restore(id);
     } catch (err) {
       console.warn("[Inbox] restore error:", err);
+      await fetchInboxData(true);
+      showToast("Unable to restore this message");
     }
   };
 
@@ -653,6 +636,8 @@ function Inbox({ theme: propTheme }) {
       await inboxApi.permanentDelete(id);
     } catch (err) {
       console.warn("[Inbox] permanent delete error:", err);
+      await fetchInboxData(true);
+      showToast("Unable to permanently delete this message");
     }
   };
 
@@ -744,6 +729,8 @@ function Inbox({ theme: propTheme }) {
       showToast(`${ids.length} messages moved to Trash`);
     } catch (err) {
       console.warn("[Inbox] bulk delete error:", err);
+      await fetchInboxData(true);
+      showToast("Unable to move the selected messages to Trash");
     }
   };
 
@@ -762,6 +749,8 @@ function Inbox({ theme: propTheme }) {
       await inboxApi.bulkAction("restore", ids);
     } catch (err) {
       console.warn("[Inbox] bulk restore error:", err);
+      await fetchInboxData(true);
+      showToast("Unable to restore the selected messages");
     }
   };
 
@@ -775,6 +764,8 @@ function Inbox({ theme: propTheme }) {
       await inboxApi.bulkAction("permanent_delete", ids);
     } catch (err) {
       console.warn("[Inbox] bulk permanent delete error:", err);
+      await fetchInboxData(true);
+      showToast("Unable to permanently delete the selected messages");
     }
   };
 
@@ -794,6 +785,8 @@ function Inbox({ theme: propTheme }) {
       await inboxApi.emptyTrash(trashIds);
     } catch (err) {
       console.warn("[Inbox] empty trash error:", err);
+      await fetchInboxData(true);
+      showToast("Unable to empty Trash");
     }
   };
 
@@ -990,20 +983,6 @@ function Inbox({ theme: propTheme }) {
     }
   };
 
-  /* Save Preferences */
-  const handleSaveSettings = async () => {
-    setIsSavingSettings(true);
-    try {
-      await inboxApi.updateSettings(notifySettings);
-      setShowSettings(false);
-      showToast("Notification preferences updated");
-    } catch (err) {
-      console.warn("[Inbox] save settings error:", err);
-    } finally {
-      setIsSavingSettings(false);
-    }
-  };
-
   return (
     <div className="inbox-page-root" data-theme={currentTheme}>
       {refreshToastVisible && (
@@ -1078,14 +1057,6 @@ function Inbox({ theme: propTheme }) {
                   <CheckCheck size={15} />
                 </button>
 
-                <button
-                  type="button"
-                  className="inbox-head-btn"
-                  onClick={() => setShowSettings(true)}
-                  title="Notification Preferences"
-                >
-                  <Settings size={15} />
-                </button>
               </div>
             </div>
 
@@ -2341,106 +2312,6 @@ function Inbox({ theme: propTheme }) {
         </div>
       )}
 
-      {/* =========================================================
-         PREFERENCES MODAL
-      ========================================================= */}
-      {showSettings && (
-        <div className="inbox-modal-overlay">
-          <div className="inbox-settings-modal">
-            <div className="inbox-modal-header">
-              <div className="inbox-modal-title">
-                <Settings size={16} />
-                <h3>Notification Preferences</h3>
-              </div>
-              <button
-                type="button"
-                className="inbox-modal-close"
-                onClick={() => setShowSettings(false)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="inbox-modal-form">
-              <p className="settings-intro-text">
-                Configure your alert preferences and database synchronization
-                settings.
-              </p>
-
-              <div className="settings-toggles-container">
-                {[
-                  {
-                    id: "tasks",
-                    title: "Task & Action Item Alerts",
-                    desc: "Get notified when assigned tasks are updated or completed.",
-                  },
-                  {
-                    id: "mentions",
-                    title: "@Mentions & Team Tags",
-                    desc: "Notify when team members mention you in discussions.",
-                  },
-                  {
-                    id: "sprints",
-                    title: "Sprint Lifecycle Updates",
-                    desc: "Receive alerts when sprints start, complete, or change.",
-                  },
-                  {
-                    id: "desktop",
-                    title: "Desktop Push Notifications",
-                    desc: "Display system browser popups for urgent priority items.",
-                  },
-                  {
-                    id: "digest",
-                    title: "Daily Digest Summary",
-                    desc: "Send an end-of-day summary email of all pending action items.",
-                  },
-                ].map((item) => (
-                  <label key={item.id} className="settings-toggle-card">
-                    <div className="toggle-card-text">
-                      <strong>{item.title}</strong>
-                      <span>{item.desc}</span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(notifySettings[item.id])}
-                      onChange={(e) =>
-                        setNotifySettings({
-                          ...notifySettings,
-                          [item.id]: e.target.checked,
-                        })
-                      }
-                      className="inbox-switch-input"
-                    />
-                  </label>
-                ))}
-              </div>
-
-              <div className="inbox-modal-footer">
-                <button
-                  type="button"
-                  className="modal-btn-cancel"
-                  onClick={() => setShowSettings(false)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={isSavingSettings}
-                  className="modal-btn-submit"
-                  onClick={handleSaveSettings}
-                >
-                  {isSavingSettings ? (
-                    <Loader2 size={14} className="spinning" />
-                  ) : (
-                    <Check size={14} />
-                  )}
-                  <span>Save Preferences</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

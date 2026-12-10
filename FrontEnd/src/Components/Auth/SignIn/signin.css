@@ -362,10 +362,11 @@
 ======================================================== */
 
 .auth-brand-badge {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 20px;
+  width: fit-content;
+  margin: 0 auto 22px;
   padding: 4px 12px 4px 4px;
   border-radius: 9999px;
   background: rgba(99, 102, 241, 0.08);
@@ -440,6 +441,7 @@
 /* Card Header */
 .auth-card-header {
   margin-bottom: 22px;
+  text-align: center;
 }
 
 .auth-card-title {
@@ -454,6 +456,70 @@
   font-size: 13.5px;
   color: var(--text-muted);
   margin: 0;
+}
+
+.auth-mode-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+  margin: 0 0 22px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: rgba(99, 102, 241, 0.06);
+  isolation: isolate;
+}
+
+.auth-mode-indicator {
+  position: absolute;
+  z-index: 0;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border: 1px solid rgba(99, 102, 241, 0.32);
+  border-radius: 9px;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.2), rgba(139, 92, 246, 0.16));
+  box-shadow: 0 3px 12px rgba(99, 102, 241, 0.12);
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.auth-mode-switch[data-mode="employee"] .auth-mode-indicator {
+  transform: translateX(100%);
+}
+
+.auth-mode-option {
+  position: relative;
+  z-index: 1;
+  min-height: 40px;
+  border-radius: 9px;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 650;
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.auth-mode-option:hover:not(:disabled) {
+  color: var(--text-dark);
+}
+
+.auth-mode-option:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.auth-mode-option.is-selected {
+  color: var(--text-dark);
+}
+
+.auth-mode-option:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+.auth-mode-option:disabled {
+  cursor: wait;
 }
 
 /* ========================================================
@@ -985,10 +1051,28 @@
 }
 
 @media (max-width: 480px) {
+  .auth-wrapper {
+    align-items: flex-start;
+    padding: 48px 14px 24px;
+    overflow-y: auto;
+  }
+
   .auth-card-content {
     padding: 30px 22px 26px;
   }
+
   .auth-card-title {
     font-size: 20px;
+  }
+
+  .auth-brand-badge {
+    margin-bottom: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-mode-indicator,
+  .auth-mode-option {
+    transition: none;
   }
 }

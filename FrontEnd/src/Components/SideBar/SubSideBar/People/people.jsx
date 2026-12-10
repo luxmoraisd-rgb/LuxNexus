@@ -31,8 +31,14 @@ import {
   Rocket,
   ShieldCheck,
   Sparkles,
+  MessageCircle,
+  ListTodo,
 } from "lucide-react";
 import peopleApi from "./peopleApi";
+import { openPrivateChat } from "../../../PrivateChat/chatEvents";
+import chatApi from "../../../PrivateChat/chatApi";
+import TeamChatDirectory from "../../../PrivateChat/TeamChatDirectory";
+import TeamLeadsChatPage from "../../../PrivateChat/TeamLeadsChatPage";
 import "./people.css";
 
 const PROJECT_ICONS = [
@@ -241,6 +247,11 @@ export const PeoplePage = ({
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showTeamModal, setShowTeamModal] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
+  const [unreadByMember, setUnreadByMember] = useState({});
+  const [completedTasksMember, setCompletedTasksMember] = useState(null);
+  const [completedTasks, setCompletedTasks] = useState([]);
+  const [completedTasksLoading, setCompletedTasksLoading] = useState(false);
+  const [completedTasksError, setCompletedTasksError] = useState("");
 
   useEffect(() => {
     setEmployeeIdDraft(selectedMember?.employeeId || "");
@@ -300,6 +311,36 @@ export const PeoplePage = ({
 
   useEffect(() => {
     loadData();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refreshLivePeopleData = async () => {
+      try {
+        const freshMembers = await peopleApi.getMembersFresh();
+        if (!active) return;
+        setMembers(freshMembers);
+      } catch (error) {
+        if (active) {
+          console.warn("[PeoplePage] Unable to refresh task counts:", error);
+        }
+      }
+      try {
+        const unreadResponse = await chatApi.getDirectUnread();
+        if (!active) return;
+        setUnreadByMember(unreadResponse.unread_by_member || {});
+      } catch (error) {
+        if (active) {
+          console.warn("[PeoplePage] Unable to refresh direct-message unread counts:", error);
+        }
+      }
+    };
+    refreshLivePeopleData();
+    const timer = window.setInterval(refreshLivePeopleData, 12000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -504,6 +545,41 @@ export const PeoplePage = ({
       setIsSavingEmployeeId(false);
     }
   };
+
+  const handleShowCompletedTasks = async (member, event) => {
+    event?.stopPropagation();
+    setSelectedMember(null);
+    setCompletedTasksMember(member);
+    setCompletedTasks([]);
+    setCompletedTasksError("");
+    setCompletedTasksLoading(true);
+    try {
+      const response = await peopleApi.getCompletedTasks(member.id);
+      setCompletedTasks(response.tasks || []);
+    } catch (error) {
+      setCompletedTasksError(
+        error.response?.data?.detail ||
+          "Unable to load this member's completed tasks.",
+      );
+    } finally {
+      setCompletedTasksLoading(false);
+    }
+  };
+
+  const openMemberChat = (member, event) => {
+    event?.stopPropagation();
+    openPrivateChat({ type: "direct", memberId: member.id });
+  };
+
+  const isCurrentMember = (member) =>
+    String(currentUser?.id ?? currentUser?._id ?? "") === String(member.id);
+
+  if (currentTab === "team-chat") {
+    return <TeamChatDirectory />;
+  }
+  if (currentTab === "team-leads-chat") {
+    return <TeamLeadsChatPage />;
+  }
 
   return (
     <div className="people-page-root" data-theme={theme}>
@@ -757,6 +833,9 @@ export const PeoplePage = ({
                   tabIndex={0}
                   onClick={() => setSelectedMember(member)}
                   onKeyDown={(event) => {
+                    if (event.target.closest("button, a, input, textarea, select")) {
+                      return;
+                    }
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
                       setSelectedMember(member);
@@ -770,7 +849,11 @@ export const PeoplePage = ({
                         className="card-avatar"
                         style={{ backgroundColor: member.avatarColor }}
                       />
-                      <span className="status-dot" />
+                      <span
+                        className={`status-dot${member.isOnline ? " status-dot--active" : ""}`}
+                        title={member.isOnline ? "Active now" : "Inactive"}
+                        aria-label={member.isOnline ? "Active now" : "Inactive"}
+                      />
                     </div>
 
                     <span className={`role-badge ${member.role}`}>
@@ -805,7 +888,34 @@ export const PeoplePage = ({
 
                   <div className="card-footer-stats">
                     <span className="footer-dept-tag">{member.department}</span>
-                    <span className="footer-tasks-count">{member.tasksCount} Tasks</span>
+                    <div className="member-card-chat-actions">
+                      <button
+                        type="button"
+                        className="footer-tasks-count"
+                        onClick={(event) => handleShowCompletedTasks(member, event)}
+                        aria-label={`See ${member.tasksCount} completed tasks for ${member.name}`}
+                      >
+                        <ListTodo size={13} />
+                        {member.tasksCount} completed
+                        <span>See tasks</span>
+                      </button>
+                      {!isCurrentMember(member) && (
+                        <button
+                          type="button"
+                          className="member-chat-button"
+                          title={`Chat with ${member.name}`}
+                          aria-label={`Chat with ${member.name}`}
+                          onClick={(event) => openMemberChat(member, event)}
+                        >
+                          <MessageCircle size={15} />
+                          {unreadByMember[member.id] > 0 && (
+                            <span className="member-chat-unread">
+                              {unreadByMember[member.id]}
+                            </span>
+                          )}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -860,9 +970,32 @@ export const PeoplePage = ({
                       <td>{member.department}</td>
                       <td>{member.location}</td>
                       <td>
-                        <span style={{ color: "#6366f1", fontWeight: 600 }}>
-                          {member.tasksCount} active
-                        </span>
+                        <div className="member-table-task-actions">
+                          <button
+                            type="button"
+                            className="footer-tasks-count"
+                            onClick={(event) => handleShowCompletedTasks(member, event)}
+                            aria-label={`See ${member.tasksCount} completed tasks for ${member.name}`}
+                          >
+                            {member.tasksCount} completed
+                          </button>
+                          {!isCurrentMember(member) && (
+                            <button
+                              type="button"
+                              className="member-chat-button"
+                              title={`Chat with ${member.name}`}
+                              aria-label={`Chat with ${member.name}`}
+                              onClick={(event) => openMemberChat(member, event)}
+                            >
+                              <MessageCircle size={15} />
+                              {unreadByMember[member.id] > 0 && (
+                                <span className="member-chat-unread">
+                                  {unreadByMember[member.id]}
+                                </span>
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td style={{ color: "#94a3b8" }}>{member.joinedDate}</td>
                     </tr>
@@ -1006,6 +1139,73 @@ export const PeoplePage = ({
       {/* =========================================================
          MEMBER DETAIL DRAWER / MODAL
       ========================================================= */}
+      {completedTasksMember && (
+        <div
+          className="people-modal-backdrop"
+          onClick={() => setCompletedTasksMember(null)}
+        >
+          <section
+            className="people-modal-card people-completed-tasks-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="completed-tasks-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="people-modal-header">
+              <div>
+                <h3 id="completed-tasks-title">{completedTasksMember.name}'s completed tasks</h3>
+                <span className="completed-tasks-count">
+                  {completedTasksMember.tasksCount} completed
+                </span>
+              </div>
+              <button
+                type="button"
+                className="people-modal-close"
+                aria-label="Close completed tasks"
+                onClick={() => setCompletedTasksMember(null)}
+              >
+                ×
+              </button>
+            </header>
+            <div className="people-modal-body completed-tasks-body">
+              {completedTasksLoading ? (
+                <div className="completed-tasks-state">
+                  <Loader2 className="spinning" size={20} />
+                  Loading completed tasks…
+                </div>
+              ) : completedTasksError ? (
+                <div className="completed-tasks-error" role="alert">
+                  {completedTasksError}
+                </div>
+              ) : completedTasks.length ? (
+                <div className="completed-task-list">
+                  {completedTasks.map((task) => (
+                    <article className="completed-task-row" key={`${task.source}-${task.id}`}>
+                      <span className="completed-task-check"><CheckCircle size={15} /></span>
+                      <span className="completed-task-info">
+                        <strong>{task.title}</strong>
+                        <small>
+                          {task.taskKey ? `${task.taskKey} · ` : ""}
+                          {task.source}
+                          {task.completedAt
+                            ? ` · ${new Date(task.completedAt).toLocaleDateString()}`
+                            : ""}
+                        </small>
+                      </span>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="completed-tasks-state">
+                  <ListTodo size={22} />
+                  No completed tasks are available to you.
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
       {selectedMember && (
         <div
           className="people-modal-backdrop"
@@ -1137,8 +1337,14 @@ export const PeoplePage = ({
                   <span style={{ fontSize: 13 }}>{selectedMember.joinedDate}</span>
                 </div>
                 <div className="form-group">
-                  <label>Active Work</label>
-                  <span style={{ fontSize: 13 }}>{selectedMember.tasksCount} Active Tasks</span>
+                  <label>Completed Work</label>
+                  <button
+                    type="button"
+                    className="member-profile-task-link"
+                    onClick={() => handleShowCompletedTasks(selectedMember)}
+                  >
+                    {selectedMember.tasksCount} completed tasks
+                  </button>
                 </div>
               </div>
 

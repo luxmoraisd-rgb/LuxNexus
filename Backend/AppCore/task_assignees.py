@@ -54,7 +54,7 @@ def _sync_task_assignee_user(document):
     return user
 
 
-def list_task_assignees(serializer_class):
+def list_task_assignees(serializer_class, allowed_identities=None):
     documents = get_database().users.find(
         {"is_active": {"$ne": False}}
     ).sort("username", 1)
@@ -63,6 +63,28 @@ def list_task_assignees(serializer_class):
     roles_by_user_id = {}
     profile_by_user_id = {}
     for document in documents:
+        if allowed_identities is not None:
+            name = " ".join(
+                part.strip()
+                for part in (
+                    str(document.get("first_name") or ""),
+                    str(document.get("last_name") or ""),
+                )
+                if part.strip()
+            )
+            identities = {
+                str(value).strip().casefold()
+                for value in (
+                    document.get("_id"),
+                    document.get("employee_id"),
+                    document.get("email"),
+                    document.get("username"),
+                    name,
+                )
+                if value
+            }
+            if not identities.intersection(allowed_identities):
+                continue
         user = _sync_task_assignee_user(document)
         users.append(user)
         user_key = str(user.pk)

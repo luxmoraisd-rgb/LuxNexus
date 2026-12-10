@@ -1,4 +1,16 @@
+.admin-reports-page .reports-page,
 .reports-page {
+  --app-bg: #0c1020;
+  --app-surface: #161c30;
+  --app-surface-raised: #1d253b;
+  --app-surface-hover: #252d46;
+  --app-text: #f1f5f9;
+  --app-muted: #9aa8c2;
+  --app-border: rgba(148, 163, 184, 0.16);
+  --app-input: #111729;
+  --app-border-focus: #8b8cf8;
+  --brand-primary: #a5b4fc;
+  --brand-primary-glow: rgba(139, 140, 248, 0.18);
   min-height: 100%;
   box-sizing: border-box;
   padding: 28px clamp(16px, 3vw, 36px) 40px;

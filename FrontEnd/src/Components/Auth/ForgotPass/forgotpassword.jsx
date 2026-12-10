@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react';
 import authApi, { API_BASE_URL } from '../authApi';
+import { getAppPath } from '../../../appPath.js';
 import './forgotpassword.css';
 
 const AlertCircleIcon = () => (
@@ -583,7 +584,7 @@ const ForgotPassword = ({
         if (onNavigateToSignin) {
           onNavigateToSignin();
         } else {
-          window.location.assign('/signin');
+          window.location.assign(getAppPath('/signin'));
         }
       }, 1500);
     } catch (err) {
@@ -612,7 +613,7 @@ const ForgotPassword = ({
     if (onNavigateToSignin) {
       onNavigateToSignin();
     } else {
-      window.location.assign('/signin');
+      window.location.assign(getAppPath('/signin'));
     }
   };
 

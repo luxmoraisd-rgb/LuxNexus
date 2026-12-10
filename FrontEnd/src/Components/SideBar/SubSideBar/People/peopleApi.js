@@ -38,6 +38,18 @@ export const peopleApi = {
     }
   },
 
+  getMembersFresh: async (params = {}) => {
+    const response = await peopleClient.get("/people/", { params });
+    return response.data || [];
+  },
+
+  getCompletedTasks: async (userId) => {
+    const response = await peopleClient.get(
+      `/people/${encodeURIComponent(userId)}/completed-tasks/`,
+    );
+    return response.data;
+  },
+
   getMember: async (userId) => {
     const response = await peopleClient.get(`/people/${userId}/`);
     return response.data;

@@ -802,33 +802,7 @@ body[data-theme="light"] .profile-dropdown-logout:hover,
   color: #dc2626;
 }
 
-/* ==========================================================================
-   INTEGRATE & INVITE NAVBAR BUTTONS - BASE & THEME RULES
-   ========================================================================== */
-.integrate-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 12px;
-  height: 36px;
-  border: 1px solid var(--app-border, rgba(255, 255, 255, 0.08));
-  border-radius: var(--radius-md, 8px);
-  background: rgba(255, 255, 255, 0.05);
-  color: #edf2ff;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all var(--transition-fast, 0.15s ease);
-}
-
-.integrate-trigger:hover,
-.integrate-trigger:focus-visible {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-  border-color: var(--app-border-hover, rgba(255, 255, 255, 0.16));
-  outline: none;
-}
-
+/* Invite navbar button */
 .invite-button {
   display: inline-flex;
   align-items: center;
@@ -855,33 +829,6 @@ body[data-theme="light"] .profile-dropdown-logout:hover,
 }
 
 /* Light Theme in Navbar */
-:root[data-theme="light"] .integrate-trigger,
-html[data-theme="light"] .integrate-trigger,
-body[data-theme="light"] .integrate-trigger,
-.app[data-theme="light"] .integrate-trigger,
-.top-navbar[data-theme="light"] .integrate-trigger,
-.integrate-wrapper[data-theme="light"] .integrate-trigger,
-.integrate-trigger[data-theme="light"],
-[data-theme="light"] .integrate-trigger {
-  color: #1e293b !important;
-  background: #f1f5f9 !important;
-  border: 1px solid #cbd5e1 !important;
-  font-weight: 600 !important;
-}
-
-:root[data-theme="light"] .integrate-trigger:hover,
-html[data-theme="light"] .integrate-trigger:hover,
-body[data-theme="light"] .integrate-trigger:hover,
-.app[data-theme="light"] .integrate-trigger:hover,
-.top-navbar[data-theme="light"] .integrate-trigger:hover,
-.integrate-wrapper[data-theme="light"] .integrate-trigger:hover,
-.integrate-trigger[data-theme="light"]:hover,
-[data-theme="light"] .integrate-trigger:hover {
-  background: #e2e8f0 !important;
-  color: #0f172a !important;
-  border-color: #94a3b8 !important;
-}
-
 :root[data-theme="light"] .invite-button,
 html[data-theme="light"] .invite-button,
 body[data-theme="light"] .invite-button,
@@ -905,74 +852,6 @@ body[data-theme="light"] .invite-button:hover,
   background: #e0e7ff !important;
   color: #312e81 !important;
   border-color: #a5b4fc !important;
-}
-
-/* Light Theme Integrate Dropdown in Navbar */
-:root[data-theme="light"] .integrate-dropdown,
-html[data-theme="light"] .integrate-dropdown,
-body[data-theme="light"] .integrate-dropdown,
-.app[data-theme="light"] .integrate-dropdown,
-.top-navbar[data-theme="light"] .integrate-dropdown,
-.integrate-dropdown[data-theme="light"],
-[data-theme="light"] .integrate-dropdown {
-  background: #ffffff !important;
-  border: 1px solid #e2e8f0 !important;
-  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.14) !important;
-}
-
-:root[data-theme="light"] .integrate-item,
-html[data-theme="light"] .integrate-item,
-body[data-theme="light"] .integrate-item,
-.app[data-theme="light"] .integrate-item,
-.top-navbar[data-theme="light"] .integrate-item,
-.integrate-dropdown[data-theme="light"] .integrate-item,
-[data-theme="light"] .integrate-item {
-  color: #0f172a !important;
-}
-
-:root[data-theme="light"] .integrate-item:hover,
-html[data-theme="light"] .integrate-item:hover,
-body[data-theme="light"] .integrate-item:hover,
-.app[data-theme="light"] .integrate-item:hover,
-.top-navbar[data-theme="light"] .integrate-item:hover,
-.integrate-dropdown[data-theme="light"] .integrate-item:hover,
-[data-theme="light"] .integrate-item:hover {
-  background: #f8fafc !important;
-}
-
-:root[data-theme="light"] .integrate-item-icon,
-html[data-theme="light"] .integrate-item-icon,
-body[data-theme="light"] .integrate-item-icon,
-.app[data-theme="light"] .integrate-item-icon,
-.top-navbar[data-theme="light"] .integrate-item-icon,
-.integrate-dropdown[data-theme="light"] .integrate-item-icon,
-[data-theme="light"] .integrate-item-icon {
-  background: #e0e7ff !important;
-  color: #4338ca !important;
-}
-
-:root[data-theme="light"] .integrate-state.not-connected,
-html[data-theme="light"] .integrate-state.not-connected,
-body[data-theme="light"] .integrate-state.not-connected,
-.app[data-theme="light"] .integrate-state.not-connected,
-.top-navbar[data-theme="light"] .integrate-state.not-connected,
-.integrate-dropdown[data-theme="light"] .integrate-state.not-connected,
-[data-theme="light"] .integrate-state.not-connected {
-  background: #f1f5f9 !important;
-  border-color: #cbd5e1 !important;
-  color: #475569 !important;
-}
-
-:root[data-theme="light"] .integrate-state.connected,
-html[data-theme="light"] .integrate-state.connected,
-body[data-theme="light"] .integrate-state.connected,
-.app[data-theme="light"] .integrate-state.connected,
-.top-navbar[data-theme="light"] .integrate-state.connected,
-.integrate-dropdown[data-theme="light"] .integrate-state.connected,
-[data-theme="light"] .integrate-state.connected {
-  background: #dcfce7 !important;
-  border-color: #86efac !important;
-  color: #15803d !important;
 }
 
 /* Responsive */

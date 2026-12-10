@@ -1,5 +1,24 @@
 # React + Vite
 
+## Progressive Web App
+
+The production build includes a prompt-based service worker. It precaches the
+static application shell and assets only; API responses and authenticated user
+data are not added to runtime caches. Updates are offered to users before the
+new service worker takes control.
+
+Vite's `BASE_URL` is used by React Router, full-page auth redirects, and shared
+task links. For a deployment under a subpath, build with that path, for example:
+
+```sh
+npm run build -- --base=/nexus/
+```
+
+The web manifest uses a relative start URL and scope so they follow the same
+deployment path. Production installation requires HTTPS (or localhost during
+development). The application icon files in `public/icons/` reuse the existing
+Nexus navbar mark and gradient.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

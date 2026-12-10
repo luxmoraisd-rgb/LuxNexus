@@ -1,5 +1,7 @@
 .sub-sidebar {
-  width: 240px;
+  position: relative;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -58,8 +60,40 @@
 
 @media (max-width: 650px) {
   .sub-sidebar {
-    width: 240px;
+    width: 100%;
   }
+}
+
+.sub-sidebar-resize {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sub-sidebar-resize::after {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  content: "";
+  transition: background 160ms ease;
+}
+
+.sub-sidebar-resize:hover::after,
+.sub-sidebar-resizing .sub-sidebar-resize::after,
+.sub-sidebar-resize:focus-visible::after {
+  background: rgba(139, 140, 248, 0.65);
+}
+
+.sub-sidebar-resize:focus-visible {
+  outline: none;
 }
 
 .it-live-beacon {
@@ -97,6 +131,16 @@
   font-size: 9.5px;
   font-weight: 700;
   color: #34d399;
+}
+
+@media (max-width: 650px) {
+  .sub-sidebar-resize {
+    width: 12px;
+  }
+
+  .sub-sidebar-resize::after {
+    right: 5px;
+  }
 }
 
 /* ========================================================

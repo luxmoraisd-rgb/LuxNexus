@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -7,18 +7,58 @@ import {
   Circle,
   FolderKanban,
   Layers3,
+  UserPlus,
   Pencil,
   Plus,
   RefreshCw,
+  Send,
   Trash2,
   UserRound,
   X,
 } from "lucide-react";
-import { fetchProject, deleteProject } from "./projectsApi";
+import {
+  addProjectMember,
+  deleteProject,
+  fetchProject,
+  fetchProjectMembers,
+  removeProjectMember,
+} from "./projectsApi";
 import { backlogClient, sprintApi, taskApi } from "../MyTasks/Backlog/backlogApi";
+import { openPrivateChat } from "../../../PrivateChat/chatEvents";
 import "./ProjectDetails.css";
 
 const STORY_POINTS = [1, 2, 3, 5, 7, 9, 10, 12, 13];
+
+const projectIsLedBy = (project, user) => {
+  if (!project || !user) return false;
+  const identities = new Set(
+    [
+      user.id,
+      user.employee_id,
+      user.employeeId,
+      user.email,
+      user.username,
+      user.name,
+    ]
+      .filter(Boolean)
+      .map((value) => String(value).trim().toLowerCase())
+  );
+  const leadFields = [
+    project.lead,
+    project.project_lead,
+    project.lead_id,
+    project.owner,
+    project.owner_id,
+  ];
+  const leadValues = leadFields.flatMap((lead) =>
+    lead && typeof lead === "object"
+      ? [lead.id, lead._id, lead.email, lead.username, lead.name]
+      : [lead]
+  );
+  return leadValues.some((value) =>
+    identities.has(String(value || "").trim().toLowerCase())
+  );
+};
 
 export default function ProjectDetails({ rolePermissions, currentUser }) {
   const { projectId } = useParams();
@@ -27,6 +67,9 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
   const [sprints, setSprints] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [assignees, setAssignees] = useState([]);
+  const [teamMembership, setTeamMembership] = useState({ members: [], available_members: [] });
+  const [selectedMemberId, setSelectedMemberId] = useState("");
+  const [memberAction, setMemberAction] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("overview");
@@ -35,6 +78,7 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
   const [editingSprint, setEditingSprint] = useState(null);
   const [showDeleteProjectConfirmation, setShowDeleteProjectConfirmation] = useState(false);
   const [isDeletingProject, setIsDeletingProject] = useState(false);
+  const [deletingTaskId, setDeletingTaskId] = useState("");
 
   const [sprintName, setSprintName] = useState("");
   const [sprintGoal, setSprintGoal] = useState("");
@@ -49,14 +93,18 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
   const [taskSP, setTaskSP] = useState(3);
 
   const effectiveRole = rolePermissions?.current_role || currentUser?.role || "user";
-  const isElevated = effectiveRole === "admin" || effectiveRole === "team_lead";
-  const canManageSprints = isElevated && rolePermissions?.manage_sprints !== false;
-  const canDeleteSprints = effectiveRole === "admin" && canManageSprints;
-  const canEditSprints = effectiveRole === "admin" && canManageSprints;
-  const canManageTasks = isElevated && rolePermissions?.manage_tasks !== false;
+  const isProjectManager =
+    effectiveRole === "admin" ||
+    (effectiveRole === "team_lead" && projectIsLedBy(project, currentUser));
+  const canManageSprints =
+    isProjectManager && rolePermissions?.manage_sprints !== false;
+  const canDeleteSprints = canManageSprints;
+  const canEditSprints = canManageSprints;
+  const canManageTasks =
+    isProjectManager && rolePermissions?.manage_tasks !== false;
+  const canDeleteTasks = effectiveRole === "team_lead" && canManageTasks;
   const canManageProject =
-    (effectiveRole === "admin" || effectiveRole === "team_lead") &&
-    rolePermissions?.manage_portfolios !== false;
+    isProjectManager && rolePermissions?.manage_portfolios !== false;
   const canDeleteProject = effectiveRole === "admin" && canManageProject;
 
   const showToast = (message) => {
@@ -64,16 +112,49 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
     window.setTimeout(() => setToast(""), 3000);
   };
 
-  const load = async () => {
+  const manageMember = async (action, memberId) => {
+    setMemberAction(memberId || action);
+    try {
+      if (action === "add") {
+        await addProjectMember(projectId, memberId);
+      } else {
+        await removeProjectMember(projectId, memberId);
+      }
+      setTeamMembership(await fetchProjectMembers(projectId));
+      setSelectedMemberId("");
+      showToast(action === "add" ? "Employee added to this project." : "Employee removed from this project.");
+    } catch (memberError) {
+      showToast(memberError.response?.data?.detail || "Unable to update project membership.");
+    } finally {
+      setMemberAction("");
+    }
+  };
+
+  const confirmRemoveMember = (member) => {
+    if (!window.confirm(`Remove ${member.name} from this project? Their account and existing work will remain unchanged.`)) return;
+    manageMember("remove", member.id);
+  };
+
+  const load = useCallback(async (isActive = () => true) => {
     setLoading(true);
     setError("");
     try {
-      const [projectData, sprintResponse, taskData, assigneeResponse] = await Promise.all([
+      const [projectData, sprintResponse, taskData] = await Promise.all([
         fetchProject(projectId),
         backlogClient.get("/backlog/sprints/", { params: { project_id: projectId } }),
         taskApi.getAll({ project_id: projectId }),
-        backlogClient.get("/backlog/users/"),
       ]);
+      const canManageTeam =
+        rolePermissions?.manage_portfolios !== false &&
+        (effectiveRole === "admin" ||
+          (effectiveRole === "team_lead" && projectIsLedBy(projectData, currentUser)));
+      const membershipData = canManageTeam
+        ? await fetchProjectMembers(projectId)
+        : { members: [], available_members: [] };
+      const assigneeResponse =
+        effectiveRole === "admin" || projectIsLedBy(projectData, currentUser)
+          ? await backlogClient.get("/backlog/users/")
+          : { data: [] };
       const projectSprints = (Array.isArray(sprintResponse.data) ? sprintResponse.data : [])
         .filter((sprint) =>
           String(sprint.project_id || sprint.projectId || "") === String(projectId)
@@ -85,22 +166,31 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
         const sprintId = task.sprintId || task.sprint_id || task.sprint?.id;
         return sprintId && projectSprintIds.has(String(sprintId));
       });
+      if (!isActive()) return;
       setProject(projectData);
       setSprints(projectSprints);
       setTasks(projectTasks);
+      setTeamMembership(membershipData);
+      setSelectedMemberId(membershipData.available_members?.[0]?.id || "");
       setAssignees(Array.isArray(assigneeResponse.data) ? assigneeResponse.data : []);
     } catch (loadError) {
-      setError(loadError.response?.data?.detail || "Unable to load project details.");
+      if (isActive()) {
+        setError(loadError.response?.data?.detail || "Unable to load project details.");
+      }
     } finally {
-      setLoading(false);
+      if (isActive()) setLoading(false);
     }
-  };
+  }, [currentUser, effectiveRole, projectId, rolePermissions]);
 
   useEffect(() => {
-    load();
-  }, [projectId]);
+    let active = true;
+    const timer = window.setTimeout(() => load(() => active), 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [load]);
 
-  const completedTasks = tasks.filter((task) => task.status === "Done").length;
   const activeSprint = sprints.find((sprint) => sprint.status === "active");
   const isActiveProject = String(project?.status || "").trim().toLowerCase() === "active";
   const selectedTaskSprint = sprints.find(
@@ -189,6 +279,29 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
     }
   };
 
+  const deleteProjectTask = async (task) => {
+    if (!canDeleteTasks || deletingTaskId) return;
+    const taskLabel = task.taskId || task.task_key || task.id;
+    if (!window.confirm(`Delete task "${taskLabel}"? This cannot be undone.`)) return;
+
+    setDeletingTaskId(String(task.id));
+    try {
+      await taskApi.delete(task.id);
+      setTasks((current) =>
+        current.filter((item) => String(item.id) !== String(task.id))
+      );
+      showToast(`Task "${taskLabel}" deleted.`);
+    } catch (deleteError) {
+      showToast(
+        deleteError.response?.data?.detail ||
+          deleteError.response?.data?.error ||
+          "Unable to delete task."
+      );
+    } finally {
+      setDeletingTaskId("");
+    }
+  };
+
   const createTask = async (event) => {
     event.preventDefault();
     if (!taskTitle.trim() || !taskSprint) return;
@@ -254,6 +367,15 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
           <div>
             <div className="project-details-title-row">
               <h1>{project.name}</h1>
+              <button
+                type="button"
+                className="project-details-chat"
+                onClick={() => openPrivateChat({ type: "team", teamId: projectId })}
+                title={`Open ${project.name} team chat`}
+                aria-label={`Open ${project.name} team chat`}
+              >
+                <Send size={16} aria-hidden="true" />
+              </button>
               {isActiveProject && (
                 <span className="project-active-pulse" title="Active project" aria-label="Active project" />
               )}
@@ -284,9 +406,9 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
       </header>
 
       <nav className="project-details-tabs" aria-label="Project sections">
-        {["overview", "sprints", "tasks"].map((item) => (
+        {["overview", "sprints", "tasks", ...(canManageProject ? ["members"] : [])].map((item) => (
           <button key={item} type="button" className={tab === item ? "active" : ""} onClick={() => setTab(item)}>
-            {item === "overview" ? "Overview" : item === "sprints" ? "Sprints" : "Tasks"}
+            {item === "overview" ? "Overview" : item === "sprints" ? "Sprints" : item === "members" ? "Members" : "Tasks"}
           </button>
         ))}
       </nav>
@@ -295,7 +417,6 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
         <div className="project-details-content">
           <section className="project-overview-grid">
             <article className="project-overview-card"><span>Sprints</span><strong>{sprints.length}</strong><small>{activeSprint ? `Active: ${activeSprint.name}` : "No active sprint"}</small></article>
-            <article className="project-overview-card"><span>Tasks</span><strong>{tasks.length}</strong><small>{completedTasks} completed</small></article>
           </section>
           <section className="project-info-grid">
             <div><UserRound size={15} /><span>Project Lead</span><strong>{project.lead || project.project_lead || "Unassigned"}</strong></div>
@@ -342,15 +463,89 @@ export default function ProjectDetails({ rolePermissions, currentUser }) {
           {tasks.length ? (
             <div className="project-task-list">
               {tasks.map((task) => (
-                <article key={task.id} className="project-task-row">
+                <article
+                  key={task.id}
+                  className={`project-task-row${canDeleteTasks ? " project-task-row--deletable" : ""}`}
+                >
                   {task.status === "Done" ? <CheckCircle2 size={17} /> : <Circle size={17} />}
                   <strong>{task.taskId || task.task_key || task.id}</strong>
                   <span>{task.title}</span>
                   <b>{task.sp || task.estimated_sp || 0} SP</b>
+                  {canDeleteTasks && (
+                    <button
+                      type="button"
+                      className="project-task-delete"
+                      onClick={() => deleteProjectTask(task)}
+                      disabled={Boolean(deletingTaskId)}
+                      title="Delete task"
+                      aria-label={`Delete task ${task.taskId || task.task_key || task.id}`}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
                 </article>
               ))}
             </div>
           ) : <div className="project-empty-state"><Circle size={30} /><h3>No tasks in this project</h3></div>}
+        </div>
+      )}
+
+      {tab === "members" && canManageProject && (
+        <div className="project-details-content project-members-content">
+          <div className="project-section-toolbar">
+            <div><h2>Project members</h2><p>Manage project access without changing accounts, tasks, or reports.</p></div>
+            <form
+              className="project-member-add-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (selectedMemberId) manageMember("add", selectedMemberId);
+              }}
+            >
+              <select
+                value={selectedMemberId}
+                onChange={(event) => setSelectedMemberId(event.target.value)}
+                aria-label="Select an employee to add"
+              >
+                <option value="">Select an employee</option>
+                {teamMembership.available_members?.map((member) => (
+                  <option key={member.id} value={member.id}>{member.name} · {member.employee_id || member.email}</option>
+                ))}
+              </select>
+              <button type="submit" disabled={!selectedMemberId || Boolean(memberAction)}>
+                <UserPlus size={15} /> Add member
+              </button>
+            </form>
+          </div>
+          {teamMembership.members?.length ? (
+            <ul className="project-member-list">
+              {teamMembership.members.map((member) => (
+                <li key={member.id}>
+                  <span className="project-member-avatar">
+                    {(member.name || "?").split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()}
+                  </span>
+                  <span className="project-member-identity">
+                    <strong>{member.name}</strong>
+                    <small>{member.employee_id || "Employee ID unavailable"} · {member.email}</small>
+                  </span>
+                  <span className="project-member-role">
+                    {member.role === "team_lead" ? "Team Lead" : member.role === "admin" ? "Admin" : "Employee"}
+                    {projectIsLedBy(project, member) && " · Project lead"}
+                  </span>
+                  {!projectIsLedBy(project, member) && (
+                    <button
+                      type="button"
+                      className="project-member-remove"
+                      onClick={() => confirmRemoveMember(member)}
+                      disabled={Boolean(memberAction)}
+                    >
+                      {memberAction === member.id ? "Removing…" : "Remove"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : <div className="project-empty-state"><UserPlus size={30} /><h3>No project members assigned</h3></div>}
+          {!teamMembership.available_members?.length && <p className="project-member-hint">There are no unassigned employees available to add.</p>}
         </div>
       )}
 

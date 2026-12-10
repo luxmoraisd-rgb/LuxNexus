@@ -1591,8 +1591,7 @@ body[data-theme="light"],
   padding: 20px;
 }
 
-.inbox-compose-modal,
-.inbox-settings-modal {
+.inbox-compose-modal {
   background: var(--inbox-modal-bg);
   border: 1px solid var(--inbox-border);
   border-radius: 12px;
@@ -1844,58 +1843,6 @@ body[data-theme="light"],
 
 .modal-btn-submit:hover:not(:disabled) {
   background: var(--inbox-accent-hover);
-}
-
-/* Settings Toggle Rows */
-.settings-intro-text {
-  margin: 0 0 14px 0;
-  font-size: 13px;
-  color: var(--inbox-text-faint);
-}
-
-.settings-toggles-container {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.settings-toggle-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 12px;
-  background: var(--inbox-card-bg);
-  border: 1px solid var(--inbox-border);
-  border-radius: 8px;
-  cursor: pointer;
-}
-
-.settings-toggle-card:hover {
-  background: var(--inbox-card-hover);
-}
-
-.toggle-card-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.toggle-card-text strong {
-  font-size: 13px;
-  color: var(--inbox-text-main);
-}
-
-.toggle-card-text span {
-  font-size: 11.5px;
-  color: var(--inbox-text-faint);
-}
-
-.inbox-switch-input {
-  width: 18px;
-  height: 18px;
-  accent-color: var(--inbox-accent);
-  cursor: pointer;
 }
 
 /* Toast Alert Banner */

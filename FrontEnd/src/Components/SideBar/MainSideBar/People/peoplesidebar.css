@@ -77,93 +77,6 @@
 
 
 /* =========================================
-   Profile
-========================================= */
-
-.people-sidebar__item {
-  width: calc(100% - 2px);
-  min-height: 48px;
-
-  margin-left: 0;
-  padding: 0 8px;
-
-  display: flex;
-  align-items: center;
-  gap: 10px;
-
-  border-radius: 11px;
-
-  background: transparent;
-  color: var(--app-text, #edf0ff);
-
-  text-align: left;
-
-  transition:
-    background 0.15s ease,
-    color 0.15s ease;
-}
-
-.people-sidebar__item:hover {
-  background: var(--app-surface-hover, #22242a);
-}
-
-.people-sidebar__item--active {
-  background: var(--brand-primary, #6366f1);
-}
-
-.people-sidebar__item--active:hover {
-  background: var(--brand-primary, #6366f1);
-}
-
-
-/* =========================================
-   Avatar
-========================================= */
-
-.people-sidebar__avatar {
-  width: 30px;
-  height: 30px;
-
-  min-width: 30px;
-
-  border-radius: 50%;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  font-size: calc(16px * var(--font-scale));
-  font-weight: 400;
-
-  user-select: none;
-}
-
-.people-sidebar__avatar--profile {
-  background: #86b6ff;
-  color: #1c2d45;
-}
-
-.people-sidebar__avatar--workspace {
-  background: #eeeeee;
-  color: #222222;
-}
-
-
-/* =========================================
-   Labels
-========================================= */
-
-.people-sidebar__label {
-  font-size: calc(14px * var(--font-scale));
-  line-height: 1;
-
-  color: var(--app-text, #edf0ff);
-
-  white-space: nowrap;
-}
-
-
-/* =========================================
    Team Section
 ========================================= */
 
@@ -272,6 +185,21 @@
   color: var(--app-text, #edf0ff);
 }
 
+.people-sidebar__chat-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.people-sidebar__chat-item svg {
+  flex: 0 0 auto;
+  color: #a5b4fc;
+}
+
+.people-sidebar__chat-item.people-sidebar__sub-item--active svg {
+  color: currentColor;
+}
+
 
 /* =========================================
    My Workspace
@@ -340,10 +268,6 @@
     min-width: 240px;
   }
 
-  .people-sidebar__label {
-    font-size: calc(14px * var(--font-scale));
-  }
-
   .people-sidebar__team-title {
     font-size: calc(12px * var(--font-scale));
   }
@@ -365,11 +289,6 @@
     padding-left: 16px;
   }
 
-  .people-sidebar__item {
-    padding-left: 14px;
-    padding-right: 14px;
-  }
-
   .people-sidebar__workspace {
     padding-left: 14px;
     padding-right: 14px;
@@ -385,20 +304,6 @@
 
 [data-theme="light"] .people-sidebar__header {
   color: #64748b;
-}
-
-[data-theme="light"] .people-sidebar__item {
-  color: #475569;
-}
-
-[data-theme="light"] .people-sidebar__item:hover {
-  background: #f1f5f9;
-  color: #0f172a;
-}
-
-[data-theme="light"] .people-sidebar__item.selected {
-  background: rgba(99, 102, 241, 0.1);
-  color: var(--brand-primary, #6366f1);
 }
 
 [data-theme="light"] .people-sidebar__team-title {

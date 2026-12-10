@@ -9,7 +9,7 @@ from .views import (
     NotificationReadView,
     NotificationReplyAttachmentView,
     NotificationRepliesView,
-    NotificationSettingsView,
+    NotificationRestoreView,
     NotificationStarView,
     NotificationTaskView,
 )
@@ -17,9 +17,9 @@ from .views import (
 
 urlpatterns = [
     path("inbox/", InboxView.as_view(), name="inbox-list"),
-    path("inbox/settings/", NotificationSettingsView.as_view(), name="inbox-settings"),
     path("inbox/mark-all-read/", MarkAllReadView.as_view(), name="inbox-mark-all-read"),
     path("inbox/bulk/", NotificationBulkView.as_view(), name="inbox-bulk"),
+    path("inbox/<str:notification_id>/restore/", NotificationRestoreView.as_view(), name="inbox-restore"),
     path("inbox/<str:notification_id>/read/", NotificationReadView.as_view(), name="inbox-read"),
     path("inbox/<str:notification_id>/star/", NotificationStarView.as_view(), name="inbox-star"),
     path("inbox/<str:notification_id>/archive/", NotificationArchiveView.as_view(), name="inbox-archive"),

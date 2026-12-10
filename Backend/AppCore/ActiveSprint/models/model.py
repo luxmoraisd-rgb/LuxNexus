@@ -9,6 +9,13 @@ from django.utils import timezone
 User = get_user_model()
 
 
+class VisibleTaskManager(models.Manager):
+    use_in_migrations = True
+
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
 class Board(models.Model):
     """Represents a project/board (e.g. LUX Tasks board)."""
     name = models.CharField(max_length=255, default="Tasks")
@@ -158,18 +165,23 @@ class Task(models.Model):
     task_key = models.CharField(max_length=50, blank=True, help_text="e.g. LUX-004")
     title = models.CharField(max_length=500)
     description = models.TextField(blank=True, default="")
-    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='assigned_tasks')
+    owner = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='active_sprint_tasks')
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Ready to start')
     task_type = models.CharField(max_length=50, choices=TYPE_CHOICES, default='Task')
     estimated_sp = models.IntegerField(default=3, help_text="Estimated Story Points")
     epic = models.CharField(max_length=255, blank=True, default="")
     comments_count = models.IntegerField(default=0)
     order = models.IntegerField(default=0)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    objects = VisibleTaskManager()
+    all_objects = models.Manager()
 
     class Meta:
         app_label = 'activesprint'
+        base_manager_name = "all_objects"
+        default_manager_name = "objects"
         ordering = ['order', 'id']
 
     def __str__(self):
@@ -178,6 +190,12 @@ class Task(models.Model):
     def save(self, *args, **kwargs):
         if not self.task_key and self.board:
             # Auto-assign task_key e.g. LUX-004
-            total = self.board.tasks.count() + 1
+            total = Task.all_objects.filter(board=self.board).count() + 1
             self.task_key = f"{self.board.key}-{total:03d}"
         super().save(*args, **kwargs)
+
+    def soft_delete(self, deleted_at=None):
+        from django.utils import timezone
+
+        self.deleted_at = deleted_at or timezone.now()
+        self.save(update_fields=["deleted_at"])

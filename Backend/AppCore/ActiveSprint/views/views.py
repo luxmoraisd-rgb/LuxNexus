@@ -18,7 +18,24 @@ from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiExampl
 
 from AppCore.task_assignees import list_task_assignees
 from AppCore.ActiveSprint.models import Board, Sprint, BoardView, BoardColumn, Task
-from AppCore.Auth.role_permissions import RoleModulePermission, RoleCapabilityPermission
+from AppCore.Auth.role_permissions import (
+    get_effective_role,
+    RoleModulePermission,
+    RoleCapabilityPermission,
+    TaskDetailRolePermission,
+)
+from AppCore.project_access import (
+    accessible_project_ids,
+    exclude_trashed_project_sprints,
+    exclude_trashed_project_tasks,
+    get_accessible_projects,
+    is_project_admin,
+    project_member_identities,
+    project_is_trashed,
+    require_project_access,
+    require_project_management_access,
+    task_project_id,
+)
 from AppCore.ActiveSprint.serializers import (
     UserSerializer,
     BoardSerializer,
@@ -37,11 +54,163 @@ from AppCore.ActiveSprint.serializers import (
 User = get_user_model()
 
 
+class ActiveSprintProjectAPIView(APIView):
+    permission_classes = [
+        IsAuthenticated,
+        RoleModulePermission,
+        RoleCapabilityPermission,
+    ]
+    role_capabilities = {
+        "GET": "view_tasks",
+        "POST": "manage_board",
+        "PUT": "manage_board",
+        "PATCH": "manage_board",
+        "DELETE": "manage_board",
+    }
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if is_project_admin(request.user):
+            for key, model in (("sprint_id", Sprint), ("task_id", Task)):
+                object_id = kwargs.get(key)
+                obj = model.objects.filter(pk=object_id).first() if object_id else None
+                project_id = (
+                    task_project_id(obj) if model is Task else getattr(obj, "project_id", "")
+                )
+                if project_id and project_is_trashed(project_id):
+                    from rest_framework.exceptions import NotFound
+
+                    raise NotFound("This item belongs to a trashed project.")
+            project_id = (
+                request.data.get("project_id")
+                or request.data.get("projectId")
+                or request.query_params.get("project_id")
+            )
+            if project_id and project_is_trashed(project_id):
+                from rest_framework.exceptions import PermissionDenied
+
+                raise PermissionDenied("This project is in Trash.")
+            sprint_id = request.data.get("sprint_id") or request.data.get("sprintId")
+            sprint = Sprint.objects.filter(pk=sprint_id).first() if sprint_id else None
+            if sprint and project_is_trashed(sprint.project_id):
+                from rest_framework.exceptions import PermissionDenied
+
+                raise PermissionDenied("This sprint belongs to a trashed project.")
+            return
+
+        is_write = request.method not in {"GET", "HEAD", "OPTIONS"}
+        is_team_lead = get_effective_role(request.user) == "team_lead"
+        capability = self.role_capabilities.get(request.method)
+        requires_project_manager = capability in {
+            "manage_board",
+            "manage_sprints",
+        }
+        for key, model in (("sprint_id", Sprint), ("task_id", Task)):
+            object_id = kwargs.get(key)
+            if object_id is None:
+                continue
+            obj = model.objects.filter(pk=object_id).first()
+            if obj is None:
+                continue
+            project_id = task_project_id(obj) if model is Task else obj.project_id
+            require_project_access(request.user, project_id)
+            if is_write and (requires_project_manager or is_team_lead):
+                require_project_management_access(request.user, project_id)
+
+        for key, model in (("view_id", BoardView), ("column_id", BoardColumn)):
+            object_id = kwargs.get(key)
+            if object_id is None:
+                continue
+            obj = model.objects.filter(pk=object_id).select_related("board").first()
+            if obj is None:
+                continue
+            self.require_board_access(request.user, obj.board_id)
+            if (
+                is_write
+                and is_team_lead
+                and self.role_capabilities.get(request.method) == "manage_board"
+            ):
+                self.require_board_management_access(request.user, obj.board_id)
+
+        board_id = (
+            kwargs.get("board_id")
+            or request.query_params.get("board_id")
+            or request.data.get("board_id")
+        )
+        project_id = (
+            request.query_params.get("project_id")
+            or request.data.get("project_id")
+            or request.data.get("projectId")
+        )
+        if project_id:
+            require_project_access(request.user, project_id)
+            if is_write and (requires_project_manager or is_team_lead):
+                require_project_management_access(request.user, project_id)
+        if board_id and not project_id:
+            self.require_board_access(request.user, board_id)
+            if (
+                is_write
+                and is_team_lead
+                and self.role_capabilities.get(request.method) == "manage_board"
+            ):
+                self.require_board_management_access(request.user, board_id)
+
+        sprint_id = request.data.get("sprint_id") or request.data.get("sprintId")
+        if sprint_id not in (None, "", "backlog"):
+            sprint = Sprint.objects.filter(pk=sprint_id).first()
+            if sprint is not None:
+                require_project_access(request.user, sprint.project_id)
+                if is_write and (requires_project_manager or is_team_lead):
+                    require_project_management_access(
+                        request.user, sprint.project_id
+                    )
+
+    @staticmethod
+    def require_board_access(user, board_id):
+        board = Board.objects.filter(pk=board_id).first()
+        if board is None or is_project_admin(user):
+            return
+        project_ids = accessible_project_ids(user)
+        if not (
+            board.sprints.filter(project_id__in=project_ids).exists()
+            or board.tasks.filter(
+                Q(project_id__in=project_ids)
+                | Q(project_id="", sprint__project_id__in=project_ids)
+            ).exists()
+        ):
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("You do not have access to this project.")
+
+    @staticmethod
+    def require_board_management_access(user, board_id):
+        board = Board.objects.filter(pk=board_id).first()
+        if board is None:
+            return
+        project_ids = {
+            task_project_id(task)
+            for task in board.tasks.select_related("sprint").all()
+            if task_project_id(task)
+        }
+        project_ids.update(
+            project_id
+            for project_id in board.sprints.values_list("project_id", flat=True)
+            if project_id
+        )
+        if not project_ids:
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("This board is not assigned to a project.")
+        for project_id in project_ids:
+            require_project_management_access(user, project_id)
+
+
 # ==============================================================================
 # SECTION 01: SPRINT MANAGEMENT & CREATION
 # ==============================================================================
 
-class BoardSprintsView(APIView):
+class BoardSprintsView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/boards/{boardId}/sprints
     Fetch Sprints: Retrieve a list of active, future, and past sprints for the board.
@@ -49,13 +218,17 @@ class BoardSprintsView(APIView):
     @extend_schema(summary="Fetch all sprints for a board", responses={200: SprintSerializer(many=True)})
     def get(self, request, board_id):
         board = get_object_or_404(Board, pk=board_id)
-        sprints = board.sprints.all().prefetch_related('tasks')
+        sprints = exclude_trashed_project_sprints(
+            board.sprints.all().prefetch_related('tasks')
+        )
+        project_ids = accessible_project_ids(request.user)
+        if project_ids is not None:
+            sprints = sprints.filter(project_id__in=project_ids)
         serializer = SprintSerializer(sprints, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-class SprintCreateView(APIView):
-    permission_classes = [IsAuthenticated, RoleModulePermission, RoleCapabilityPermission]
+class SprintCreateView(ActiveSprintProjectAPIView):
     role_capabilities = {"POST": "manage_sprints"}
     """
     POST /api/sprints
@@ -92,14 +265,19 @@ class SprintCreateView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
-class SprintLastCreatedView(APIView):
+class SprintLastCreatedView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/sprints/last-created
     Fetch Last Sprint Metadata: Retrieve information about the most recently created sprint to display in the creation modal.
     """
     @extend_schema(summary="Fetch metadata of the last created sprint", responses={200: SprintSerializer})
     def get(self, request):
-        last_sprint = Sprint.objects.order_by('-created_at').first()
+        sprints = exclude_trashed_project_sprints(Sprint.objects.all())
+        project_ids = accessible_project_ids(request.user)
+        if project_ids is not None:
+            sprints = sprints.filter(project_id__in=project_ids)
+        last_sprint = sprints.order_by('-created_at').first()
         if not last_sprint:
             return Response({
                 "message": "No sprints created yet",
@@ -107,13 +285,14 @@ class SprintLastCreatedView(APIView):
                 "default_duration_weeks": 1
             }, status=status.HTTP_200_OK)
         serializer = SprintSerializer(last_sprint)
-        next_number = Sprint.objects.count() + 1
+        next_number = sprints.count() + 1
         data = serializer.data
         data["suggested_next_name"] = f"Sprint {next_number}"
         return Response(data, status=status.HTTP_200_OK)
 
 
-class SprintDatesUpdateView(APIView):
+class SprintDatesUpdateView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_sprints"}
     """
     PUT /api/sprints/{sprintId}/dates
     Add/Update Sprint Dates: Set or modify the start and end dates for a specific sprint (e.g., "5 Oct - 19 Oct").
@@ -137,7 +316,8 @@ class SprintDatesUpdateView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
-class SprintGoalsUpdateView(APIView):
+class SprintGoalsUpdateView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_sprints"}
     """
     PUT /api/sprints/{sprintId}/goals
     Update Sprint Goals: Save text entered into the "Sprint goals" field for a specific sprint.
@@ -157,7 +337,8 @@ class SprintGoalsUpdateView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
-class SprintStartView(APIView):
+class SprintStartView(ActiveSprintProjectAPIView):
+    role_capabilities = {"POST": "manage_sprints"}
     """
     POST /api/sprints/{sprintId}/start
     Start Sprint: Transition a sprint from "Future" to "Active" status.
@@ -173,7 +354,8 @@ class SprintStartView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class SprintCapacityView(APIView):
+class SprintCapacityView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks", "PUT": "manage_sprints"}
     """
     GET /api/sprints/{sprintId}/capacity - Retrieve estimated SP and capacity data for sprint header
     PUT /api/sprints/{sprintId}/capacity - Set or modify the capacity limits for a sprint
@@ -205,7 +387,8 @@ class SprintCapacityView(APIView):
 # SECTION 02: BOARD FILTERING & SEARCH
 # ==============================================================================
 
-class BoardSearchView(APIView):
+class BoardSearchView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/boards/{boardId}/search
     Search Board: Perform a text-based search across the board (Search this board).
@@ -219,6 +402,12 @@ class BoardSearchView(APIView):
         query = request.query_params.get('q', '').strip()
         
         tasks_qs = board.tasks.all()
+        project_ids = accessible_project_ids(request.user)
+        if project_ids is not None:
+            tasks_qs = tasks_qs.filter(
+                Q(project_id__in=project_ids)
+                | Q(project_id="", sprint__project_id__in=project_ids)
+            )
         if query:
             tasks_qs = tasks_qs.filter(
                 Q(title__icontains=query) |
@@ -237,7 +426,8 @@ class BoardSearchView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class BoardFilterMetadataView(APIView):
+class BoardFilterMetadataView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/boards/{boardId}/filters
     Fetch Filter Metadata: Retrieve all available filter options, including Recent filters,
@@ -261,6 +451,27 @@ class BoardFilterMetadataView(APIView):
         
         # Owners list
         users = User.objects.all()
+        if not is_project_admin(request.user):
+            member_identities = {
+                identity
+                for project in get_accessible_projects(request.user) or []
+                for identity in project_member_identities(project)
+            }
+            users = [
+                user
+                for user in users
+                if {
+                    str(value).strip().casefold()
+                    for value in (
+                        user.pk,
+                        user.email,
+                        user.username,
+                        user.get_full_name(),
+                    )
+                    if value
+                }
+                & member_identities
+            ]
         owners = [
             {"id": u.id, "name": f"{u.first_name} {u.last_name}".strip() or u.username, "initials": u.first_name[:1] if u.first_name else u.username[:1].upper()}
             for u in users
@@ -284,7 +495,8 @@ class BoardFilterMetadataView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class ViewFiltersUpdateView(APIView):
+class ViewFiltersUpdateView(ActiveSprintProjectAPIView):
+    role_capabilities = {"POST": "manage_board", "DELETE": "manage_board"}
     """
     POST /api/views/{viewId}/filters - Apply complex filter logic based on selected criteria
     DELETE /api/views/{viewId}/filters - Clear All Filters: Reset the board view to show all tasks
@@ -313,7 +525,8 @@ class ViewFiltersUpdateView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class ViewFilterPersonView(APIView):
+class ViewFilterPersonView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_board"}
     """
     PUT /api/views/{viewId}/filters/person
     Filter Board by Person: Apply a specific user filter (e.g., filtering to show only tasks assigned to user or team member).
@@ -344,7 +557,8 @@ class ViewFilterPersonView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class ViewSaveCustomView(APIView):
+class ViewSaveCustomView(ActiveSprintProjectAPIView):
+    role_capabilities = {"POST": "manage_board"}
     """
     POST /api/views/save
     Save Custom View: Save the current combination of filters, sorting, and grouping as a reusable custom view (Save to this view).
@@ -379,21 +593,33 @@ class ViewSaveCustomView(APIView):
         return Response(BoardViewSerializer(new_view).data, status=status.HTTP_201_CREATED)
 
 
-class UserListView(APIView):
+class UserListView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/users
     Fetch User List: Retrieve users for the "Filter this board by person" dropdown (e.g., Me, Franklin, Unassigned).
     """
     @extend_schema(summary="Retrieve user list for assignee/filter dropdowns", responses={200: UserSerializer(many=True)})
     def get(self, request):
-        return Response(list_task_assignees(UserSerializer), status=status.HTTP_200_OK)
+        allowed_identities = None
+        if not is_project_admin(request.user):
+            allowed_identities = {
+                identity
+                for project in get_accessible_projects(request.user) or []
+                for identity in project_member_identities(project)
+            }
+        return Response(
+            list_task_assignees(UserSerializer, allowed_identities),
+            status=status.HTTP_200_OK,
+        )
 
 
 # ==============================================================================
 # SECTION 03: SORTING CONFIGURATION
 # ==============================================================================
 
-class BoardSortOptionsView(APIView):
+class BoardSortOptionsView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/boards/{boardId}/sort-options
     Fetch Sortable Columns: Retrieve a list of all columns available to be used as sorting criteria.
@@ -417,7 +643,12 @@ class BoardSortOptionsView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class ViewSortView(APIView):
+class ViewSortView(ActiveSprintProjectAPIView):
+    role_capabilities = {
+        "PUT": "manage_board",
+        "POST": "manage_board",
+        "DELETE": "manage_board",
+    }
     """
     PUT /api/views/{viewId}/sort - Apply/Update Sort: Save primary sorting configuration
     POST /api/views/{viewId}/sort - Add Secondary Sort: Add a new sorting rule to the current view
@@ -479,7 +710,8 @@ class ViewSortView(APIView):
 # SECTION 04: BOARD VIEW & COLUMN OPTIONS
 # ==============================================================================
 
-class BoardViewsListView(APIView):
+class BoardViewsListView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/boards/{boardId}/views
     Fetch Board Views: Retrieve available view tabs (Backlog, Kanban, Active Sprint, All Sprints, Hierarchy, Roadmap tracker, Calendar, Chart, Doc).
@@ -492,7 +724,8 @@ class BoardViewsListView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-class ViewHideColumnsView(APIView):
+class ViewHideColumnsView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_board"}
     """
     PUT /api/views/{viewId}/hide-columns
     Hide Columns: Update the view state to hide specific columns from the board (Hide / 4).
@@ -510,7 +743,8 @@ class ViewHideColumnsView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class ViewGroupingView(APIView):
+class ViewGroupingView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_board"}
     """
     PUT /api/views/{viewId}/group
     Apply Grouping: Set the primary column to group the board by (Group by / 1).
@@ -531,7 +765,8 @@ class ViewGroupingView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class ViewOptionsView(APIView):
+class ViewOptionsView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks", "PUT": "manage_board"}
     """
     PUT /api/views/{viewId}/options - Update miscellaneous board settings
     GET /api/views/{viewId}/options - Fetch Board Options (Pin columns, Item height, Conditional coloring, Default item values)
@@ -569,8 +804,7 @@ class ViewOptionsView(APIView):
 # SECTION 05: TASK MANAGEMENT & COLUMN OPERATIONS
 # ==============================================================================
 
-class TaskCreateListView(APIView):
-    permission_classes = [IsAuthenticated, RoleModulePermission, RoleCapabilityPermission]
+class TaskCreateListView(ActiveSprintProjectAPIView):
     role_capabilities = {"POST": "manage_tasks", "GET": "view_tasks"}
     """
     POST /api/tasks - Add a new task to a specific sprint or board (New task, + Add task)
@@ -578,13 +812,27 @@ class TaskCreateListView(APIView):
     """
     @extend_schema(summary="List all tasks", responses={200: TaskSerializer(many=True)})
     def get(self, request):
-        tasks = Task.objects.all().select_related('board', 'sprint', 'owner')
+        tasks = exclude_trashed_project_tasks(
+            Task.objects.all().select_related('board', 'sprint', 'owner')
+        )
         board_id = request.query_params.get('board_id')
         sprint_id = request.query_params.get('sprint_id')
         status_filter = request.query_params.get('status')
         type_filter = request.query_params.get('type')
         project_id = request.query_params.get('project_id')
 
+        project_ids = accessible_project_ids(request.user)
+        if project_ids is not None:
+            tasks = tasks.filter(
+                (
+                    models.Q(project_id__in=project_ids)
+                    & (
+                        models.Q(sprint__isnull=True)
+                        | models.Q(sprint__project_id__in=project_ids)
+                    )
+                )
+                | models.Q(project_id="", sprint__project_id__in=project_ids)
+            )
         if board_id:
             tasks = tasks.filter(board_id=board_id)
         if sprint_id:
@@ -594,7 +842,10 @@ class TaskCreateListView(APIView):
         if type_filter:
             tasks = tasks.filter(task_type=type_filter)
         if project_id:
-            tasks = tasks.filter(project_id=project_id)
+            tasks = tasks.filter(
+                models.Q(project_id=project_id)
+                | models.Q(project_id="", sprint__project_id=project_id)
+            )
 
         serializer = TaskSerializer(tasks, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -616,6 +867,22 @@ class TaskCreateListView(APIView):
 
         data = request.data.copy()
         data['board_id'] = board_id
+        sprint_id = data.get("sprint_id") or data.get("sprintId")
+        if sprint_id not in (None, "", "backlog"):
+            sprint = Sprint.objects.filter(pk=sprint_id).first()
+            if sprint is not None:
+                data["project_id"] = str(
+                    data.get("project_id")
+                    or data.get("projectId")
+                    or sprint.project_id
+                )
+        data["project_id"] = str(
+            data.get("project_id") or data.get("projectId") or ""
+        )
+        if not is_project_admin(request.user) and not data["project_id"]:
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("A project assignment is required.")
 
         serializer = TaskSerializer(data=data)
         if serializer.is_valid():
@@ -624,7 +891,19 @@ class TaskCreateListView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
-class TaskDetailView(APIView):
+class TaskDetailView(ActiveSprintProjectAPIView):
+    role_capabilities = {
+        "GET": "view_tasks",
+        "POST": "manage_tasks",
+        "PUT": "manage_tasks",
+        "PATCH": "manage_tasks",
+        "DELETE": "manage_tasks",
+    }
+    permission_classes = [
+        IsAuthenticated,
+        RoleModulePermission,
+        TaskDetailRolePermission,
+    ]
     """
     GET /api/tasks/{taskId} - Retrieve task detail
     PUT /api/tasks/{taskId} - Update task detail
@@ -638,6 +917,7 @@ class TaskDetailView(APIView):
     @extend_schema(summary="Update task detail", request=TaskSerializer)
     def put(self, request, task_id):
         task = get_object_or_404(Task, pk=task_id)
+        self.check_object_permissions(request, task)
         serializer = TaskSerializer(task, data=request.data, partial=True)
         if serializer.is_valid():
             updated_task = serializer.save()
@@ -647,11 +927,13 @@ class TaskDetailView(APIView):
     @extend_schema(summary="Delete task")
     def delete(self, request, task_id):
         task = get_object_or_404(Task, pk=task_id)
-        task.delete()
-        return Response({"message": f"Task {task_id} deleted successfully"}, status=status.HTTP_204_NO_CONTENT)
+        self.check_object_permissions(request, task)
+        task.soft_delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class ColumnCreateView(APIView):
+class ColumnCreateView(ActiveSprintProjectAPIView):
+    role_capabilities = {"POST": "manage_board"}
     """
     POST /api/columns
     Add Column to Right: Add a new column immediately to the right of a specified column.
@@ -691,7 +973,8 @@ class ColumnCreateView(APIView):
         return Response(BoardColumnSerializer(new_column).data, status=status.HTTP_201_CREATED)
 
 
-class ColumnDetailView(APIView):
+class ColumnDetailView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_board", "DELETE": "manage_board"}
     """
     PUT /api/columns/{columnId} - Rename Column: Update the name of a specific column (Rename)
     DELETE /api/columns/{columnId} - Remove Column: Delete a column from the board view (Remove)
@@ -713,7 +996,8 @@ class ColumnDetailView(APIView):
         return Response({"message": f"Column {column_id} removed successfully"}, status=status.HTTP_204_NO_CONTENT)
 
 
-class ColumnDuplicateView(APIView):
+class ColumnDuplicateView(ActiveSprintProjectAPIView):
+    role_capabilities = {"POST": "manage_board"}
     """
     POST /api/columns/{columnId}/duplicate
     Duplicate Column: Create a copy of an existing column (Duplicate column).
@@ -733,7 +1017,8 @@ class ColumnDuplicateView(APIView):
         return Response(BoardColumnSerializer(duplicate).data, status=status.HTTP_201_CREATED)
 
 
-class ColumnTypeUpdateView(APIView):
+class ColumnTypeUpdateView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_board"}
     """
     PUT /api/columns/{columnId}/type
     Change Column Type: Convert a column's data type (e.g., text to number, or status to label).
@@ -749,7 +1034,8 @@ class ColumnTypeUpdateView(APIView):
         return Response(BoardColumnSerializer(column).data, status=status.HTTP_200_OK)
 
 
-class ColumnExtensionsView(APIView):
+class ColumnExtensionsView(ActiveSprintProjectAPIView):
+    role_capabilities = {"GET": "view_tasks"}
     """
     GET /api/columns/{columnId}/extensions
     Column Extensions: Retrieve available extensions for a specific column.
@@ -772,7 +1058,8 @@ class ColumnExtensionsView(APIView):
         }, status=status.HTTP_200_OK)
 
 
-class ColumnSettingsView(APIView):
+class ColumnSettingsView(ActiveSprintProjectAPIView):
+    role_capabilities = {"PUT": "manage_board"}
     """
     PUT /api/columns/{columnId}/settings
     Update Column Settings: Modify advanced settings for a specific column (Settings).
@@ -796,7 +1083,7 @@ class ColumnSettingsView(APIView):
 # MONGODB HEALTH CHECK & SYNC VIEWS
 # ==============================================================================
 
-class MongoHealthCheckView(APIView):
+class MongoHealthCheckView(ActiveSprintProjectAPIView):
     """
     GET /api/mongodb/check
     Checks connection to MongoDB database and returns real-time diagnostics.
@@ -809,13 +1096,17 @@ class MongoHealthCheckView(APIView):
         return Response(status_info, status=http_status)
 
 
-class MongoSyncView(APIView):
+class MongoSyncView(ActiveSprintProjectAPIView):
+    role_capabilities = {"POST": "manage_board"}
     """
     POST /api/mongodb/sync
     Synchronizes Django models into MongoDB collections.
     """
     @extend_schema(summary="Synchronize PostgreSQL/SQLite board data into MongoDB collections")
     def post(self, request):
+        from AppCore.project_access import require_admin
+
+        require_admin(request.user)
         from AppCore.ActiveSprint.db import sync_django_models_to_mongo
         sync_result = sync_django_models_to_mongo()
         return Response(sync_result, status=status.HTTP_200_OK)

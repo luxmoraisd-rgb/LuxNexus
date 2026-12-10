@@ -4,6 +4,8 @@ Tests all endpoints from Sections 01 through 05.
 """
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
+from django.conf import settings
+from unittest.mock import patch
 from rest_framework.test import APIClient
 from rest_framework import status
 from AppCore.ActiveSprint.models import Board, Sprint, BoardView, BoardColumn, Task
@@ -88,6 +90,7 @@ class AgileBoardAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 2)
         self.assertEqual(response.data[0]['name'], "Sprint 1")
+        self.assertEqual(response.data[0]['id'], str(self.sprint_1.id))
 
     def test_create_sprint(self):
         payload = {
@@ -185,7 +188,27 @@ class AgileBoardAPITests(TestCase):
         self.assertTrue(res.data['is_custom'])
         self.assertEqual(res.data['name'], "My Custom Bugs View")
 
-    def test_fetch_users(self):
+    @patch("AppCore.task_assignees.get_database")
+    def test_fetch_users(self, get_database):
+        users = [
+            {
+                "_id": self.user_s.id,
+                "username": self.user_s.username,
+                "email": self.user_s.email,
+                "first_name": self.user_s.first_name,
+                "last_name": self.user_s.last_name,
+                "is_active": True,
+            },
+            {
+                "_id": self.user_franklin.id,
+                "username": self.user_franklin.username,
+                "email": self.user_franklin.email,
+                "first_name": self.user_franklin.first_name,
+                "last_name": self.user_franklin.last_name,
+                "is_active": True,
+            },
+        ]
+        get_database.return_value.users.find.return_value.sort.return_value = users
         res = self.client.get('/api/users')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertGreaterEqual(len(res.data), 2)
@@ -308,7 +331,7 @@ class AgileBoardAPITests(TestCase):
         self.assertIn("status", res.data)
         if res.status_code == status.HTTP_200_OK:
             self.assertTrue(res.data.get("ok"))
-            self.assertEqual(res.data.get("database"), "agile_backlog_db")
+            self.assertEqual(res.data.get("database"), settings.MONGODB_DATABASE)
 
     def test_mongodb_sync_endpoint(self):
         res = self.client.post('/api/mongodb/sync')

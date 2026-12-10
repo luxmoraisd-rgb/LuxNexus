@@ -4,6 +4,7 @@ from .views import (
     PeopleDetailView,
     PeopleInvitationsView,
     PeopleListView,
+    PeopleCompletedTasksView,
     PeopleStatsView,
     TeamDetailView,
     TeamListView,
@@ -11,6 +12,7 @@ from .views import (
 
 urlpatterns = [
     path("people/", PeopleListView.as_view(), name="people-list-create"),
+    path("people/<str:user_id>/completed-tasks/", PeopleCompletedTasksView.as_view(), name="people-completed-tasks"),
     path("people/stats/", PeopleStatsView.as_view(), name="people-stats"),
     path("people/teams/", TeamListView.as_view(), name="people-teams"),
     path("people/teams/<str:team_id>/", TeamDetailView.as_view(), name="people-team-detail"),

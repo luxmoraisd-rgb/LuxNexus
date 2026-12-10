@@ -16,25 +16,17 @@ from gridfs.errors import NoFile
 
 from AppCore.Auth.role_permissions import RoleModulePermission
 from AppCore.db import get_database
+from AppCore.Inbox.trash import (
+    NOTIFICATION_RETENTION,
+    permanently_delete_notification,
+    purge_expired_notifications,
+)
 
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_SETTINGS = {
-    "mentions": True,
-    "comments": True,
-    "direct-messages": True,
-    "tasks": False,
-    "project-updates": True,
-    "due-dates": True,
-    "reminders": True,
-    "security": True,
-    "weekly-summary": False,
-}
-
-
-def _user_filter(request):
+def _user_filter(request, include_broadcasts=True):
     uid_str = str(request.user.id)
     candidates = [uid_str]
     if ObjectId.is_valid(uid_str):
@@ -42,16 +34,20 @@ def _user_filter(request):
     user_email = getattr(request.user, "email", None)
     if user_email:
         candidates.append(user_email)
-    candidates.append("all")
+    if include_broadcasts:
+        candidates.append("all")
     return {"user_id": {"$in": candidates}}
 
 
-def _notification_filter(request, notification_id):
+def _notification_filter(request, notification_id, include_broadcasts=True):
     str_id = str(notification_id)
     id_condition = [str_id]
     if ObjectId.is_valid(str_id):
         id_condition.append(ObjectId(str_id))
-    return {**_user_filter(request), "_id": {"$in": id_condition}}
+    return {
+        **_user_filter(request, include_broadcasts=include_broadcasts),
+        "_id": {"$in": id_condition},
+    }
 
 
 def _serialize_reply(reply):
@@ -95,15 +91,19 @@ class InboxView(APIView):
     permission_classes = [IsAuthenticated, RoleModulePermission]
 
     def get(self, request):
+        purge_expired_notifications()
         collection = get_database().notifications
-        user_query = _user_filter(request)
 
         query = _user_filter(request)
         folder = request.query_params.get("folder")
-        if folder == "archive":
+        if folder == "trash":
+            query["deleted"] = True
+        elif folder == "archive":
             query["archived"] = True
+            query["deleted"] = {"$ne": True}
         elif folder:
             query["archived"] = {"$ne": True}
+            query["deleted"] = {"$ne": True}
             if folder == "unread":
                 query["unread"] = True
             elif folder == "starred":
@@ -122,7 +122,8 @@ class InboxView(APIView):
                 {"description": {"$regex": search, "$options": "i"}},
                 {"snippet": {"$regex": search, "$options": "i"}},
             ]
-        query["deleted"] = {"$ne": True}
+        if not folder and request.query_params.get("include_deleted") != "true":
+            query["deleted"] = {"$ne": True}
         notifications = collection.find(query).sort("created_at", -1)
         return Response([_serialize_notification(item) for item in notifications])
 
@@ -238,12 +239,104 @@ class NotificationDetailView(APIView):
 
     def delete(self, request, notification_id):
         query = _notification_filter(request, notification_id)
+        if request.query_params.get("permanent") == "true":
+            query = {
+                **_notification_filter(
+                    request, notification_id, include_broadcasts=False
+                ),
+                "deleted": True,
+            }
+            collection = get_database().notifications
+            document = collection.find_one(query)
+            if document is None:
+                return Response(
+                    {"detail": "Trashed notification not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            try:
+                deleted = permanently_delete_notification(
+                    get_database(), document
+                )
+            except Exception:
+                logger.exception("Unable to permanently delete Inbox notification.")
+                return Response(
+                    {"detail": "Unable to permanently delete this notification."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            if not deleted:
+                return Response(
+                    {"detail": "Notification changed while being deleted."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            return Response({"id": str(notification_id), "permanentDeleted": True})
+
+        query = {
+            **_notification_filter(
+                request, notification_id, include_broadcasts=False
+            ),
+            "deleted": {"$ne": True},
+        }
+        now = datetime.now(timezone.utc)
         result = get_database().notifications.update_one(
-            query or {"_id": None}, {"$set": {"deleted": True}}
+            query or {"_id": None},
+            {"$set": {"deleted": True, "deleted_at": now}},
         )
         if not result.matched_count:
+            existing = get_database().notifications.find_one(
+                {
+                    **_notification_filter(
+                        request, notification_id, include_broadcasts=False
+                    ),
+                    "deleted": True,
+                }
+            )
+            if existing is not None:
+                return Response(
+                    {"detail": "Notification is already in Trash."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             return Response({"detail": "Notification not found."}, status=status.HTTP_404_NOT_FOUND)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response({"id": str(notification_id), "deleted": True, "deleted_at": now.isoformat()})
+
+
+class NotificationRestoreView(APIView):
+    permission_classes = [IsAuthenticated, RoleModulePermission]
+
+    def patch(self, request, notification_id):
+        database = get_database()
+        query = {
+            **_notification_filter(
+                request, notification_id, include_broadcasts=False
+            ),
+            "deleted": True,
+        }
+        notification = database.notifications.find_one(query)
+        if notification is None:
+            return Response(
+                {"detail": "Trashed notification not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        deleted_at = notification.get("deleted_at")
+        if isinstance(deleted_at, datetime):
+            if deleted_at.tzinfo is None:
+                deleted_at = deleted_at.replace(tzinfo=timezone.utc)
+            if deleted_at + NOTIFICATION_RETENTION <= datetime.now(timezone.utc):
+                return Response(
+                    {"detail": "This notification has expired and can no longer be restored."},
+                    status=status.HTTP_410_GONE,
+                )
+        result = database.notifications.update_one(
+            {**query, "deleted_at": notification.get("deleted_at")},
+            {"$set": {"deleted": False, "deleted_at": None}},
+        )
+        if not result.matched_count:
+            return Response(
+                {"detail": "Notification changed while restoring. Refresh and try again."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        notification["deleted"] = False
+        notification["deleted_at"] = None
+        return Response(_serialize_notification(notification))
 
 
 class NotificationFlagView(APIView):
@@ -315,7 +408,9 @@ class NotificationBulkView(APIView):
     def post(self, request):
         ids = request.data.get("ids")
         action = request.data.get("action")
-        if not isinstance(ids, list) or not ids:
+        if action == "empty_trash" and ids is None:
+            ids = []
+        if not isinstance(ids, list) or (not ids and action != "empty_trash"):
             return Response({"ids": ["Provide at least one notification id."]}, status=status.HTTP_400_BAD_REQUEST)
         
         id_objects = []
@@ -326,15 +421,66 @@ class NotificationBulkView(APIView):
                 id_objects.append(ObjectId(s_val))
 
         collection = get_database().notifications
-        query = {**_user_filter(request), "_id": {"$in": id_objects}}
+        query = {
+            **_user_filter(
+                request,
+                include_broadcasts=action
+                not in {"delete", "restore", "permanent_delete", "empty_trash"},
+            )
+        }
+        if id_objects:
+            query["_id"] = {"$in": id_objects}
         if action == "delete":
-            result = collection.update_many(query, {"$set": {"deleted": True}})
+            query["deleted"] = {"$ne": True}
+            result = collection.update_many(
+                query,
+                {
+                    "$set": {
+                        "deleted": True,
+                        "deleted_at": datetime.now(timezone.utc),
+                    }
+                },
+            )
+        elif action == "restore":
+            query["deleted"] = True
+            query["$or"] = [
+                {"deleted_at": {"$gt": datetime.now(timezone.utc) - NOTIFICATION_RETENTION}},
+                {"deleted_at": {"$exists": False}},
+                {"deleted_at": None},
+            ]
+            result = collection.update_many(
+                query,
+                {"$set": {"deleted": False, "deleted_at": None}},
+            )
+        elif action in {"permanent_delete", "empty_trash"}:
+            query["deleted"] = True
+            deleted_count = 0
+            for notification in collection.find(query):
+                try:
+                    deleted_count += int(
+                        permanently_delete_notification(get_database(), notification)
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unable to permanently delete Inbox notification %s.",
+                        notification.get("_id"),
+                    )
+                    return Response(
+                        {"detail": "Unable to permanently delete all selected notifications."},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+            result = {"modified_count": deleted_count}
         elif action in self.flag_actions:
             flag, value = self.flag_actions[action]
             result = collection.update_many(query, {"$set": {flag: value}})
         else:
             return Response({"action": ["Unsupported bulk action."]}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"updated": result.modified_count})
+        updated = (
+            result.get("modified_count", 0)
+            if isinstance(result, dict)
+            else result.modified_count
+        )
+        return Response({"updated": updated})
 
 
 class NotificationTaskView(APIView):
@@ -507,32 +653,4 @@ class NotificationReplyAttachmentView(APIView):
             filename=attachment["filename"],
             content_type=attachment.get("content_type") or "application/octet-stream",
         )
-
-
-class NotificationSettingsView(APIView):
-    permission_classes = [IsAuthenticated, RoleModulePermission]
-
-    def get(self, request):
-        document = get_database().notification_settings.find_one(_user_filter(request))
-        settings = DEFAULT_SETTINGS.copy()
-        if document:
-            settings.update(document.get("settings", {}))
-        return Response(settings)
-
-    def put(self, request):
-        if not isinstance(request.data, dict) or any(
-            not isinstance(value, bool) for value in request.data.values()
-        ):
-            return Response(
-                {"error": "Notification settings must contain boolean values."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        settings = DEFAULT_SETTINGS.copy()
-        settings.update(request.data)
-        get_database().notification_settings.update_one(
-            {"user_id": str(request.user.id)},
-            {"$set": {"settings": settings, "updated_at": datetime.now(timezone.utc)}},
-            upsert=True,
-        )
-        return Response(settings)
 
