@@ -78,6 +78,10 @@ button {
   background: var(--app-surface);
 }
 
+.work-sub-wrapper {
+  width: var(--work-sub-sidebar-width, 240px);
+}
+
 .sub-wrapper.closed {
   width: 0;
 }
@@ -281,6 +285,10 @@ button {
     width: min(255px, calc(100vw - 78px));
     z-index: 12;
     box-shadow: 10px 0 18px rgba(0, 0, 0, 0.22);
+  }
+
+  .work-sub-wrapper {
+    width: min(var(--work-sub-sidebar-width, 240px), calc(100vw - 78px));
   }
 
   .sub-wrapper.closed {

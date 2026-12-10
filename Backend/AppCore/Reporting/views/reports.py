@@ -26,6 +26,7 @@ from AppCore.project_access import (
     get_accessible_projects,
     project_is_assigned_to,
     require_project_access,
+    require_project_management_access,
 )
 from ..models import get_eod_reports_collection
 from ..serializers.reports import ReportWriteSerializer
@@ -75,11 +76,20 @@ def _serialize_report(document, user=None):
     result["created_at"] = _as_text(document.get("created_at"))
     result["updated_at"] = _as_text(document.get("updated_at"))
     result["source"] = document.get("source", "manual")
-    elevated = user is not None and get_effective_role(user) in {"admin", "team_lead"}
+    role = get_effective_role(user) if user is not None else ""
+    elevated = role == "admin"
+    if role == "team_lead":
+        project_id = _report_project_id(document)
+        if project_id:
+            try:
+                require_project_management_access(user, project_id)
+                elevated = True
+            except PermissionDenied:
+                pass
     result["editable"] = (
         result["source"] != "eod_comment"
         and not document.get("aggregate", False)
-        and (elevated or result["created_by"] == _user_id(user))
+        and (elevated or (user is not None and result["created_by"] == _user_id(user)))
     )
     result["period"] = document.get("period", "")
     result["entry_count"] = document.get("entry_count", 1)
@@ -230,7 +240,7 @@ def _project_name(database, project_id):
 
 
 def _scope_report_rows(user, rows):
-    if get_effective_role(user) in {"admin", "team_lead"}:
+    if get_effective_role(user) == "admin":
         return rows
     allowed_ids = accessible_project_ids(user) or set()
     database = get_database()
@@ -282,8 +292,23 @@ def _report_sprint_project_id(sprint_id, database=None):
     return str((sprint or {}).get("project_id") or (sprint or {}).get("projectId") or "")
 
 
+def _report_project_id(values):
+    project_id = str(values.get("project_id") or "").strip()
+    if project_id:
+        return project_id
+    sprint_id = str(values.get("sprint_id") or "").strip()
+    return _report_sprint_project_id(sprint_id) if sprint_id else ""
+
+
+def _require_report_management_access(user, values):
+    project_id = _report_project_id(values)
+    if not project_id:
+        raise PermissionDenied("A project assignment is required.")
+    require_project_management_access(user, project_id)
+
+
 def _validate_report_project(user, values):
-    if get_effective_role(user) in {"admin", "team_lead"}:
+    if get_effective_role(user) == "admin":
         return
     project_id = values.get("project_id")
     project_name = str(values.get("project") or "").strip().casefold()
@@ -476,7 +501,7 @@ def _build_report_docx(report_type, rows):
 
 def _available_options(user=None, project_id=None):
     database = get_database()
-    is_admin = user is None or get_effective_role(user) in {"admin", "team_lead"}
+    is_admin = user is None or get_effective_role(user) == "admin"
     allowed_ids = (
         accessible_project_ids(user)
         if user is not None and not is_admin
@@ -618,8 +643,19 @@ def _default_report_assignment(user, database=None, project_id=None):
         return {}, {}
     if database is None:
         database = get_database()
-    is_elevated = get_effective_role(user) in {"admin", "team_lead"}
-    if is_elevated:
+    role = get_effective_role(user)
+    if role == "admin":
+        all_projects = list(database.projects.find({}))
+        assigned_projects = (
+            all_projects
+            if project_id
+            else [
+                project
+                for project in all_projects
+                if project_is_assigned_to(user, project)
+            ]
+        )
+    elif role == "team_lead":
         all_projects = list(database.projects.find({}))
         assigned_projects = (
             all_projects
@@ -834,6 +870,8 @@ class EODReportListCreateView(APIView):
                 }
             )
             _validate_report_project(request.user, values)
+            if get_effective_role(request.user) == "team_lead":
+                _require_report_management_access(request.user, values)
             now = timezone.now()
             document = {
                 **values,
@@ -906,6 +944,8 @@ class EODReportDetailView(APIView):
             if not document:
                 return Response({"error": "Report not found."}, status=status.HTTP_404_NOT_FOUND)
             _validate_report_project(request.user, document)
+            if get_effective_role(request.user) == "team_lead":
+                _require_report_management_access(request.user, document)
             if not self._can_edit(request, document):
                 return Response({"error": "You do not have permission to edit this report."}, status=status.HTTP_403_FORBIDDEN)
             serializer = ReportWriteSerializer(data={**document, **request.data}, partial=True)
@@ -933,6 +973,8 @@ class EODReportDetailView(APIView):
             if not document:
                 return Response({"error": "Report not found."}, status=status.HTTP_404_NOT_FOUND)
             _validate_report_project(request.user, document)
+            if get_effective_role(request.user) == "team_lead":
+                _require_report_management_access(request.user, document)
             if not self._can_edit(request, document):
                 return Response({"error": "You do not have permission to delete this report."}, status=status.HTTP_403_FORBIDDEN)
             get_eod_reports_collection().delete_one({"_id": document["_id"]})

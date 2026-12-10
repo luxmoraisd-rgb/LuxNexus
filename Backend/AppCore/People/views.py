@@ -4,8 +4,10 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
-from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
+from django.core.validators import validate_email
+from django.db.models import Count
 from pymongo.errors import DuplicateKeyError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -16,10 +18,15 @@ from ..Auth.utils import user_payload
 from ..Auth.role_permissions import (
     ROLE_LABELS,
     RoleModulePermission,
+    get_effective_role,
     is_configured_admin,
 )
 from ..Auth.serializers.signup import EMPLOYEE_ID_PATTERN
+from ..ActiveSprint.models import Task as ActiveSprintTask
+from ..Backlog.models import Task as BacklogTask
 from ..db import get_database
+from ..HomePage.models import Task as WorkspaceTask
+from ..project_access import accessible_project_ids, task_project_id
 
 DEFAULT_AVATAR_COLORS = [
     "#6366f1",
@@ -31,6 +38,25 @@ DEFAULT_AVATAR_COLORS = [
     "#06b6d4",
     "#14b8a6",
 ]
+
+ACTIVE_SESSION_WINDOW = timedelta(minutes=5)
+
+
+def _active_user_ids(db, now=None):
+    now = now or datetime.now(timezone.utc)
+    active_sessions = db.tokens.find(
+        {
+            "expires_at": {"$gt": now},
+            "last_used_at": {"$gte": now - ACTIVE_SESSION_WINDOW},
+        },
+        {"user_id": 1},
+    )
+    return {
+        str(session["user_id"])
+        for session in active_sessions
+        if session.get("user_id") is not None
+    }
+
 
 def _format_user(doc, index=0):
     user_id = str(doc.get("_id", ""))
@@ -70,7 +96,7 @@ def _format_user(doc, index=0):
         "jobTitle": job_title,
         "department": department,
         "location": location,
-        "phone": profile.get("mobile", ""),
+        "phone": profile.get("phone") or profile.get("mobile", ""),
         "bio": profile.get("bio", ""),
         "avatar": profile.get("photo") or initials,
         "avatarColor": color,
@@ -91,6 +117,72 @@ def _pending_invitation_count(db, now):
     )
 
 
+def _completed_task_counts():
+    counts = {}
+    task_sources = (
+        (WorkspaceTask, "assignee_id", {"is_completed": True}),
+        (BacklogTask, "owner_id", {"status": "Done"}),
+        (ActiveSprintTask, "owner_id", {"status": "Done"}),
+    )
+    for model, assignee_field, completed_filter in task_sources:
+        completed_tasks = model.objects.filter(**completed_filter)
+        grouped_counts = completed_tasks.values(assignee_field).annotate(
+            task_count=Count("pk")
+        )
+        for item in grouped_counts:
+            assignee_id = item.get(assignee_field)
+            if assignee_id is not None:
+                key = str(assignee_id)
+                counts[key] = counts.get(key, 0) + item["task_count"]
+    return counts
+
+
+def _completed_tasks_for(user_id):
+    results = []
+    task_sources = (
+        (
+            WorkspaceTask.objects.filter(assignee_id=user_id, is_completed=True),
+            "Workspace",
+            "id",
+        ),
+        (
+            BacklogTask.objects.filter(owner_id=user_id, status="Done"),
+            "Backlog",
+            "task_key",
+        ),
+        (
+            ActiveSprintTask.objects.filter(owner_id=user_id, status="Done"),
+            "Active Sprint",
+            "task_key",
+        ),
+    )
+    for queryset, source, key_field in task_sources:
+        for task in queryset:
+            project_id = task_project_id(task)
+            completed_at = getattr(task, "completed_at", None) or task.updated_at
+            due_date = getattr(task, "due_date", None)
+            results.append(
+                {
+                    "id": str(task.pk),
+                    "title": task.title,
+                    "taskKey": getattr(task, key_field, ""),
+                    "projectId": project_id,
+                    "dueDate": due_date.isoformat() if hasattr(due_date, "isoformat") else due_date,
+                    "completedAt": (
+                        completed_at.isoformat()
+                        if completed_at
+                        else None
+                    ),
+                    "source": source,
+                }
+            )
+    return sorted(
+        results,
+        key=lambda task: task["completedAt"] or "",
+        reverse=True,
+    )
+
+
 class PeopleListView(APIView):
     """
     GET /api/people/ - List team members with search, role, and department filters
@@ -108,9 +200,15 @@ class PeopleListView(APIView):
 
         users_cursor = db.users.find(query).sort("created_at", 1)
         people_list = []
+        task_counts = _completed_task_counts()
+        active_user_ids = _active_user_ids(db)
 
         for idx, doc in enumerate(users_cursor):
             person = _format_user(doc, idx)
+            person["tasksCount"] = task_counts.get(person["id"], 0)
+            person["isOnline"] = (
+                person["id"] in active_user_ids and doc.get("is_active", True)
+            )
             person["can_edit_employee_id"] = is_configured_admin(request.user)
 
             # Apply in-memory filtering for rich fields
@@ -148,10 +246,10 @@ class PeopleListView(APIView):
                 {"role": "Choose a valid workspace role."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if role == "admin" and email not in settings.NEXUS_ADMIN_EMAILS:
+        if role != "user":
             return Response(
-                {"role": "Only configured Admin identities can be assigned the Admin role."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {"role": "Admin and Team Lead access must be approved through an access request."},
+                status=status.HTTP_403_FORBIDDEN,
             )
         department = data.get("department", "Engineering")
         job_title = data.get("jobTitle", "")
@@ -171,7 +269,6 @@ class PeopleListView(APIView):
                 {"_id": existing["_id"]},
                 {
                     "$set": {
-                        "role": role,
                         "profile.department": department,
                         "profile.jobTitle": job_title,
                         "profile.location": location,
@@ -194,7 +291,7 @@ class PeopleListView(APIView):
             "email": email,
             "first_name": first_name,
             "last_name": last_name,
-            "role": role,
+            "role": "user",
             "is_active": True,
             "created_at": now,
             "updated_at": now,
@@ -209,6 +306,42 @@ class PeopleListView(APIView):
         res = db.users.insert_one(new_doc)
         new_doc["_id"] = res.inserted_id
         return Response(_format_user(new_doc), status=status.HTTP_201_CREATED)
+
+
+class PeopleCompletedTasksView(APIView):
+    def get(self, request, user_id):
+        db = get_database()
+        if ObjectId.is_valid(user_id):
+            member = db.users.find_one({"_id": ObjectId(user_id)})
+        else:
+            member = db.users.find_one({"username": user_id})
+        if member is None:
+            return Response({"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        member_id = str(member["_id"])
+        requester_id = str(getattr(request.user, "id", ""))
+        role = get_effective_role(request.user)
+        if member_id != requester_id and role not in {"admin", "team_lead"}:
+            return Response(
+                {"detail": "You may only view your own completed tasks."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        tasks = _completed_tasks_for(member["_id"])
+        if role != "admin" and member_id != requester_id:
+            visible_project_ids = accessible_project_ids(request.user) or set()
+            if not visible_project_ids:
+                return Response(
+                    {"detail": "You do not have access to this member's tasks."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            tasks = [
+                task
+                for task in tasks
+                if task["projectId"] in visible_project_ids
+            ]
+
+        return Response({"tasks": tasks}, status=status.HTTP_200_OK)
 
 
 class PeopleDetailView(APIView):
@@ -231,13 +364,19 @@ class PeopleDetailView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
         person = _format_user(doc)
+        person["tasksCount"] = _completed_task_counts().get(person["id"], 0)
         person["can_edit_employee_id"] = is_configured_admin(request.user)
         return Response(person, status=status.HTTP_200_OK)
 
     def patch(self, request, user_id):
+        if not is_configured_admin(request.user):
+            return Response(
+                {"error": "Only admins can edit member details."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         db = get_database()
         data = request.data or {}
-        if ("role" in data or "team" in data) and not is_configured_admin(request.user):
+        if "team" in data and not is_configured_admin(request.user):
             return Response(
                 {"error": "Only admins can change workspace roles or project assignments."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -258,6 +397,12 @@ class PeopleDetailView(APIView):
         has_employee_id = "employeeId" in data or "employee_id" in data
         employee_id_sequence = None
         update_fields = {"updated_at": datetime.now(timezone.utc)}
+        existing_employee_id = str(existing.get("employee_id") or "").strip()
+        if "name" in data and not has_employee_id and not existing_employee_id:
+            return Response(
+                {"employeeId": "Employee ID is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if has_employee_id:
             if not is_configured_admin(request.user):
                 return Response(
@@ -271,6 +416,11 @@ class PeopleDetailView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             employee_id = employee_id.strip().upper()
+            if not employee_id:
+                return Response(
+                    {"employeeId": "Employee ID is required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             if not re.fullmatch(EMPLOYEE_ID_PATTERN, employee_id):
                 return Response(
                     {
@@ -285,28 +435,88 @@ class PeopleDetailView(APIView):
             update_fields["employee_id"] = employee_id
             update_fields["employee_id_sequence"] = employee_id_sequence
 
-        if "role" in data:
-            if data["role"] not in ROLE_LABELS:
+        if "name" in data:
+            if not isinstance(data["name"], str) or not data["name"].strip():
                 return Response(
-                    {"role": "Choose a valid workspace role."},
+                    {"name": "Enter a valid member name."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            target_email = str(existing.get("email", "")).strip().lower()
-            if data["role"] == "admin" and target_email not in settings.NEXUS_ADMIN_EMAILS:
+            name = data["name"].strip()
+            if len(name) > 150:
                 return Response(
-                    {"role": "Only configured Admin identities can be assigned the Admin role."},
+                    {"name": "Full name must be 150 characters or fewer."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            update_fields["role"] = data["role"]
-        if "name" in data and data["name"]:
-            parts = data["name"].split()
+            parts = name.split()
             update_fields["first_name"] = parts[0]
             update_fields["last_name"] = " ".join(parts[1:]) if len(parts) > 1 else ""
+
+        if "email" in data:
+            if not isinstance(data["email"], str):
+                return Response(
+                    {"email": "Enter a valid email address."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            email = data["email"].strip().lower()
+            if email:
+                if len(email) > 254:
+                    return Response(
+                        {"email": "Email address must be 254 characters or fewer."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                try:
+                    validate_email(email)
+                except ValidationError:
+                    return Response(
+                        {"email": "Enter a valid email address."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                duplicate = db.users.find_one(
+                    {"email": email, "_id": {"$ne": existing["_id"]}}
+                )
+                if duplicate:
+                    return Response(
+                        {"email": "This email address is already assigned."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                update_fields["email"] = email
+
+        if "role" in data:
+            role = data["role"]
+            if role not in ROLE_LABELS:
+                return Response({"role": "Choose a valid workspace role."}, status=status.HTTP_400_BAD_REQUEST)
+            update_fields["role"] = role
 
         profile_updates = {}
         for key in ["jobTitle", "department", "location", "phone", "bio", "status"]:
             if key in data:
-                profile_updates[f"profile.{key}"] = data[key]
+                if not isinstance(data[key], str):
+                    return Response(
+                        {key: "This value must be text."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if key == "bio" and len(data[key]) > 64:
+                    return Response(
+                        {"bio": "Bio must be 64 characters or fewer."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                value = data[key].strip()
+                if key == "phone" and value:
+                    phone_match = re.fullmatch(r"(?:\+91 ?)?([6-9]\d{9})", value)
+                    if not phone_match:
+                        return Response(
+                            {"phone": "Enter a valid 10-digit Indian phone number."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    value = f"+91 {phone_match.group(1)}"
+                if key == "location" and len(value) > 100:
+                    return Response(
+                        {"location": "Location must be 100 characters or fewer."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                profile_updates[f"profile.{key}"] = value
+                if key == "phone" and not value:
+                    profile_updates["profile.mobile"] = ""
 
         update_fields.update(profile_updates)
         if employee_id_sequence is not None and db.users.find_one(
@@ -582,10 +792,10 @@ class PeopleInvitationsView(APIView):
                 {"role": "Choose a valid workspace role."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if role == "admin" and email not in settings.NEXUS_ADMIN_EMAILS:
+        if role != "user":
             return Response(
-                {"role": "Only configured Admin identities can be assigned the Admin role."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {"role": "Admin and Team Lead access must be approved through an access request."},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         token = secrets.token_urlsafe(32)
@@ -654,8 +864,21 @@ class PeopleStatsView(APIView):
         total_members = db.users.count_documents({})
         pending_invites = _pending_invitation_count(db, now)
         total_teams = db.teams.count_documents({})
-        active_members = db.users.count_documents(
-            {"is_active": True, "profile.status": "active"}
+        active_user_ids = _active_user_ids(db, now)
+        active_object_ids = [
+            ObjectId(user_id)
+            for user_id in active_user_ids
+            if ObjectId.is_valid(user_id)
+        ]
+        active_members = (
+            db.users.count_documents(
+                {
+                    "_id": {"$in": active_object_ids},
+                    "is_active": {"$ne": False},
+                }
+            )
+            if active_object_ids
+            else 0
         )
 
         return Response(

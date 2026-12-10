@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { getStoredTasks, getStoredSprints } from "../MyTasks/Backlog/backlogApi";
+import AccessRequestsPanel from "./AccessRequestsPanel";
 import {
   fetchProjects,
   createProject,
@@ -52,9 +53,38 @@ export default function Projects({ rolePermissions, currentUser }) {
   const [projectPendingDelete, setProjectPendingDelete] = useState(null);
   const [isDeletingProject, setIsDeletingProject] = useState(false);
   const canManageProjects =
-    (effectiveRole === "admin" || effectiveRole === "team_lead") &&
+    ["admin", "team_lead"].includes(effectiveRole) &&
     rolePermissions?.manage_portfolios !== false;
-  const canAdministerProjects = isAdmin && rolePermissions?.manage_portfolios !== false;
+  const canManageProject = (project) => {
+    if (isAdmin) return rolePermissions?.manage_portfolios !== false;
+    if (effectiveRole !== "team_lead" || rolePermissions?.manage_portfolios === false) {
+      return false;
+    }
+    const identities = new Set(
+      [
+        currentUser?.id,
+        currentUser?.employee_id,
+        currentUser?.employeeId,
+        currentUser?.email,
+        currentUser?.username,
+      ]
+        .filter(Boolean)
+        .map((value) => String(value).trim().toLowerCase())
+    );
+    const leads = [
+      project.lead,
+      project.project_lead,
+      project.lead_id,
+      project.owner,
+      project.owner_id,
+    ];
+    const values = leads.flatMap((lead) =>
+      lead && typeof lead === "object"
+        ? [lead.id, lead._id, lead.email, lead.username, lead.name]
+        : [lead]
+    );
+    return values.some((value) => identities.has(String(value || "").trim().toLowerCase()));
+  };
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -206,8 +236,8 @@ export default function Projects({ rolePermissions, currentUser }) {
           end_date: formEndDate,
           endDate: formEndDate,
           status: formStatus,
+          description: formDescription.trim(),
         };
-        if (isAdmin) updates.description = formDescription.trim();
 
         await updateProject(editingProject.id, updates);
         setProjects((prev) =>
@@ -324,6 +354,8 @@ export default function Projects({ rolePermissions, currentUser }) {
           )}
         </div>
       </div>
+
+      <AccessRequestsPanel role={effectiveRole} />
 
       {/* KPI Stats Grid */}
       <div className="projects-stats-grid">
@@ -486,7 +518,7 @@ export default function Projects({ rolePermissions, currentUser }) {
                           <CheckCircle2 size={13} />
                           Active Workspace
                         </span>
-                      ) : (
+                      ) : isAdmin ? (
                         <button
                           type="button"
                           className="set-active-btn"
@@ -495,8 +527,8 @@ export default function Projects({ rolePermissions, currentUser }) {
                         >
                           Set Active
                         </button>
-                      )}
-                      {canAdministerProjects && (
+                      ) : null}
+                      {canManageProject(project) && (
                         <div className="project-card-admin-actions">
                           <button
                             type="button"
@@ -703,11 +735,10 @@ export default function Projects({ rolePermissions, currentUser }) {
                   placeholder="Summarize the core objectives and deliverables..."
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
-                  disabled={Boolean(editingProject) && !isAdmin}
                 />
-                {editingProject && !isAdmin && (
+                {editingProject && (
                   <small className="project-description-permission-hint">
-                    Only admins can edit the project description.
+                    Admins and assigned project leads can edit the project description.
                   </small>
                 )}
               </div>

@@ -1,3 +1,5 @@
+import { getAppPath } from '../../../../../appPath.js'
+
 export const getTaskPermalink = (taskKey) => {
   const normalizedTaskKey = String(taskKey || '').trim();
   if (!normalizedTaskKey) {
@@ -5,7 +7,7 @@ export const getTaskPermalink = (taskKey) => {
   }
 
   return new URL(
-    `/work/tasks/${encodeURIComponent(normalizedTaskKey)}`,
+    getAppPath(`/work/tasks/${encodeURIComponent(normalizedTaskKey)}`),
     window.location.origin
   ).toString();
 };

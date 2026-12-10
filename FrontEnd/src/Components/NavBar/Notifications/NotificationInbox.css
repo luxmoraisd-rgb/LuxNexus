@@ -1,9 +1,9 @@
 /* ========================================================
    NOTIFICATION BAR & DROPDOWN - ENTERPRISE STYLESHEET
-   Unread Notifications Hub & Notification Settings
+   Unread Notifications Hub
 ======================================================== */
 
-.notification-settings {
+.notification-inbox {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -163,7 +163,6 @@
 }
 
 .notif-header-action-btn,
-.notif-back-btn,
 .notification-close {
   width: 28px;
   height: 28px;
@@ -179,7 +178,6 @@
 }
 
 .notif-header-action-btn:hover,
-.notif-back-btn:hover,
 .notification-close:hover {
   background: var(--app-surface-hover, rgba(255, 255, 255, 0.08));
   color: var(--app-text, #ffffff);
@@ -421,9 +419,7 @@
   background: var(--app-surface, rgba(24, 25, 30, 0.95));
 }
 
-.notif-footer-settings-btn,
-.notif-footer-inbox-btn,
-.notif-footer-link {
+.notif-footer-inbox-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -437,15 +433,6 @@
   transition: all 0.14s ease;
 }
 
-.notif-footer-settings-btn {
-  color: var(--app-muted, #94a3b8);
-}
-
-.notif-footer-settings-btn:hover {
-  background: var(--app-surface-hover, rgba(255, 255, 255, 0.06));
-  color: var(--app-text, #ffffff);
-}
-
 .notif-footer-inbox-btn {
   color: var(--brand-primary, #818cf8);
 }
@@ -454,162 +441,6 @@
   background: rgba(99, 102, 241, 0.12);
   color: #a5b4fc;
 }
-
-.notif-footer-link {
-  color: var(--brand-primary, #818cf8);
-  width: 100%;
-  justify-content: center;
-}
-
-.notif-footer-link:hover {
-  background: rgba(99, 102, 241, 0.12);
-}
-
-
-
-.notification-settings-list {
-  padding: 8px 10px;
-}
-
-.browser-notification-permission {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 11px 12px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--app-border, rgba(255, 255, 255, 0.08));
-}
-
-.browser-notification-enable {
-  flex-shrink: 0;
-  padding: 6px 11px;
-  border: 1px solid rgba(99, 102, 241, 0.45);
-  border-radius: 7px;
-  background: rgba(99, 102, 241, 0.14);
-  color: #a5b4fc;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.browser-notification-enable:hover {
-  background: rgba(99, 102, 241, 0.24);
-}
-
-.notification-setting-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 11px 12px;
-  border: none;
-  background: transparent;
-  border-radius: 10px;
-  color: var(--app-text, #f1f1f1);
-  cursor: pointer;
-  text-align: left;
-  transition: background 0.15s ease;
-}
-
-.notification-setting-row:hover {
-  background: var(--app-surface-hover, rgba(255, 255, 255, 0.06));
-}
-
-.notification-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.notification-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--app-text, #f1f5f9);
-}
-
-.notification-desc {
-  font-size: 11.5px;
-  color: var(--app-muted, #94a3b8);
-  line-height: 1.35;
-}
-
-.notification-setting-control {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-
-.notification-setting-state {
-  min-width: 56px;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-align: right;
-}
-
-.notification-setting-state.is-enabled {
-  color: #34d399;
-}
-
-.notification-setting-state.is-disabled {
-  color: var(--app-muted, #94a3b8);
-}
-
-/* iOS-Style Toggle Pill */
-.toggle-pill {
-  position: relative;
-  width: 42px;
-  height: 24px;
-  border-radius: 999px;
-  border: 1px solid var(--app-border, rgba(255, 255, 255, 0.12));
-  background: var(--app-surface-hover, #23252d);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  flex-shrink: 0;
-}
-
-.toggle-pill.on {
-  background: var(--brand-primary, #6366f1);
-  border-color: var(--brand-primary, #6366f1);
-  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.35);
-}
-
-.toggle-pill::after {
-  content: "";
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.toggle-pill.on::after {
-  transform: translateX(18px);
-}
-
-/* Standalone mode (when embedded in Settings page) */
-.notification-settings-view.standalone {
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  width: 100%;
-}
-
-.notification-settings-view.standalone .notification-header {
-  background: transparent;
-  padding: 0 0 16px 0;
-}
-
-
 
 [data-theme="light"] .notification-toggle {
   color: #475569;
@@ -641,13 +472,11 @@
 }
 
 [data-theme="light"] .notif-header-action-btn,
-[data-theme="light"] .notif-back-btn,
 [data-theme="light"] .notification-close {
   color: #64748b !important;
 }
 
 [data-theme="light"] .notif-header-action-btn:hover,
-[data-theme="light"] .notif-back-btn:hover,
 [data-theme="light"] .notification-close:hover {
   background: #f1f5f9 !important;
   color: #0f172a !important;
@@ -698,45 +527,6 @@
 [data-theme="light"] .notification-footer {
   background: rgba(255, 255, 255, 0.96) !important;
   border-top-color: #e2e8f0 !important;
-}
-
-[data-theme="light"] .notif-footer-settings-btn {
-  color: #64748b !important;
-}
-
-[data-theme="light"] .notif-footer-settings-btn:hover {
-  background: #f1f5f9 !important;
-  color: #0f172a !important;
-}
-
-[data-theme="light"] .notification-setting-row:hover {
-  background: #f8fafc !important;
-}
-
-[data-theme="light"] .notification-name {
-  color: #0f172a !important;
-}
-
-[data-theme="light"] .notification-desc {
-  color: #64748b !important;
-}
-
-[data-theme="light"] .notification-setting-state.is-enabled {
-  color: #059669 !important;
-}
-
-[data-theme="light"] .notification-setting-state.is-disabled {
-  color: #64748b !important;
-}
-
-[data-theme="light"] .toggle-pill {
-  background: #e2e8f0 !important;
-  border-color: #cbd5e1 !important;
-}
-
-[data-theme="light"] .toggle-pill.on {
-  background: #6366f1 !important;
-  border-color: #6366f1 !important;
 }
 
 [data-theme="light"] .notif-empty-state h4 {

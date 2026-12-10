@@ -4,279 +4,25 @@ import {
   Bell,
   Check,
   CheckCheck,
-  Settings as SettingsIcon,
-  ArrowLeft,
   ExternalLink,
   Sparkles,
-  Inbox,
   X,
   MessageSquare,
   AtSign,
   CheckSquare,
   Layers,
   Clock,
-  ShieldCheck,
 } from "lucide-react";
-import { inboxApi } from "../../../SideBar/SubSideBar/Inbox/inboxApi";
-import "./notifysettings.css";
-
-export const DEFAULT_NOTIFICATION_SETTINGS = [
-  {
-    id: "mentions",
-    name: "Mentions",
-    description: "Get notified when someone mentions you.",
-    enabled: true,
-  },
-  {
-    id: "comments",
-    name: "Comments",
-    description: "Receive updates on comments and replies.",
-    enabled: true,
-  },
-  {
-    id: "direct-messages",
-    name: "Direct messages",
-    description: "Get notified when someone sends you a message.",
-    enabled: true,
-  },
-  {
-    id: "tasks",
-    name: "Task updates",
-    description: "Alerts for task assignments and due dates.",
-    enabled: false,
-  },
-  {
-    id: "project-updates",
-    name: "Project updates",
-    description: "Updates to projects and shared workspaces.",
-    enabled: true,
-  },
-  {
-    id: "due-dates",
-    name: "Due date alerts",
-    description: "Reminders before assigned tasks are due.",
-    enabled: true,
-  },
-  {
-    id: "reminders",
-    name: "Reminders",
-    description: "Daily and weekly reminder notifications.",
-    enabled: true,
-  },
-  {
-    id: "security",
-    name: "Security alerts",
-    description: "Sign-in and account security activity.",
-    enabled: true,
-  },
-  {
-    id: "weekly-summary",
-    name: "Weekly summary",
-    description: "A weekly summary of activity and upcoming tasks.",
-    enabled: false,
-  },
-];
+import { inboxApi } from "../../SideBar/SubSideBar/Inbox/inboxApi";
+import "./NotificationInbox.css";
 
 const STORAGE_KEYS = {
-  SETTINGS: "nexus_notification_settings",
   READ_IDS: "nexus_read_notification_ids",
 };
 
-/**
- * Reusable Notification Settings Panel
- * Can be rendered inside the dropdown or on the Profile Settings page
- */
-export const NotificationSettingsPanel = ({
-  theme = "dark",
-  onBack,
-  onClose,
-  isStandalone = false,
-}) => {
-  const [browserPermission, setBrowserPermission] = useState(() =>
-    typeof window !== "undefined" && "Notification" in window
-      ? window.Notification.permission
-      : "unsupported"
-  );
-  const [settings, setSettings] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SETTINGS);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return DEFAULT_NOTIFICATION_SETTINGS.map((item) => ({
-          ...item,
-          enabled: parsed[item.id] !== undefined ? Boolean(parsed[item.id]) : item.enabled,
-        }));
-      }
-    } catch {}
-    return DEFAULT_NOTIFICATION_SETTINGS;
-  });
-
-  useEffect(() => {
-    inboxApi
-      .getSettings()
-      .then((data) => {
-        if (data && typeof data === "object") {
-          setSettings((prev) =>
-            prev.map((item) => ({
-              ...item,
-              enabled: data[item.id] !== undefined ? Boolean(data[item.id]) : item.enabled,
-            }))
-          );
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const toggleSetting = async (id) => {
-    const updated = settings.map((item) =>
-      item.id === id ? { ...item, enabled: !item.enabled } : item
-    );
-    setSettings(updated);
-
-    const payload = {};
-    updated.forEach((item) => {
-      payload[item.id] = item.enabled;
-    });
-
-    try {
-      localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(payload));
-    } catch {}
-    window.dispatchEvent(
-      new CustomEvent("nexus:notification-settings-changed", {
-        detail: payload,
-      })
-    );
-
-    try {
-      await inboxApi.updateSettings(payload);
-    } catch (err) {
-      console.warn("Failed to persist notification settings to backend:", err);
-    }
-  };
-
-  const enableBrowserNotifications = async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) {
-      setBrowserPermission("unsupported");
-      return;
-    }
-
-    try {
-      setBrowserPermission(await window.Notification.requestPermission());
-    } catch (err) {
-      console.warn("Unable to request browser notification permission:", err);
-      setBrowserPermission("error");
-    }
-  };
-
-  return (
-    <div className={`notification-settings-view ${isStandalone ? "standalone" : ""}`} data-theme={theme}>
-      <div className="notification-header">
-        <div className="notification-header-title-group">
-          {onBack && (
-            <button
-              type="button"
-              className="notif-back-btn"
-              onClick={onBack}
-              title="Back to notifications"
-              aria-label="Back to unread notifications"
-            >
-              <ArrowLeft size={16} />
-            </button>
-          )}
-          <h3>Notification Settings</h3>
-        </div>
-
-        <div className="notification-header-actions">
-          {onClose && (
-            <button
-              type="button"
-              className="notification-close"
-              aria-label="Close"
-              title="Close"
-              onClick={onClose}
-            >
-              <X size={16} />
-            </button>
-          )}
-        </div>
-      </div>
-
-      <div className="notification-list notification-settings-list">
-        <div className="browser-notification-permission">
-          <div className="notification-info">
-            <span className="notification-name">Browser notifications</span>
-            <span className="notification-desc">
-              {browserPermission === "granted"
-                ? "Browser alerts are enabled for your selected notification types."
-                : browserPermission === "denied"
-                  ? "Notifications are blocked by your browser. Change this site’s permission in browser settings."
-                  : browserPermission === "unsupported"
-                    ? "This browser does not support desktop notifications."
-                    : browserPermission === "error"
-                      ? "Unable to request permission. Use a secure connection and check browser settings."
-                    : "Allow browser alerts for new notifications while Nexus is open."}
-            </span>
-          </div>
-          {browserPermission === "default" && (
-            <button
-              type="button"
-              className="browser-notification-enable"
-              onClick={enableBrowserNotifications}
-            >
-              Enable
-            </button>
-          )}
-        </div>
-        {settings.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="notification-row notification-setting-row"
-            aria-pressed={item.enabled}
-            onClick={() => toggleSetting(item.id)}
-          >
-            <div className="notification-info">
-              <span className="notification-name">{item.name}</span>
-              <span className="notification-desc">{item.description}</span>
-            </div>
-
-            <div className="notification-setting-control">
-              <span
-                className={`notification-setting-state ${
-                  item.enabled ? "is-enabled" : "is-disabled"
-                }`}
-              >
-                {item.enabled ? "Enabled" : "Disabled"}
-              </span>
-              <span
-                className={`toggle-pill ${item.enabled ? "on" : ""}`}
-                aria-label={`${item.name} ${item.enabled ? "enabled" : "disabled"}`}
-              />
-            </div>
-          </button>
-        ))}
-      </div>
-
-      {onBack && (
-        <div className="notification-footer">
-          <button type="button" className="notif-footer-link" onClick={onBack}>
-            <ArrowLeft size={13} />
-            <span>Back to Unread Notifications</span>
-          </button>
-        </div>
-      )}
-    </div>
-  );
-};
-
-/**
- * Main Notification Dropdown in Navbar
- * Shows UNREAD NOTIFICATIONS ONLY by default, with option to switch to Notification Settings
- */
-const NotificationSettings = ({ theme = "dark" }) => {
+const NotificationInbox = ({ theme = "dark" }) => {
   const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
-  const [currentView, setCurrentView] = useState("unread"); // "unread" | "settings"
   const [notifications, setNotifications] = useState([]);
   const [readIds, setReadIds] = useState(() => {
     try {
@@ -289,31 +35,6 @@ const NotificationSettings = ({ theme = "dark" }) => {
 
   const containerRef = useRef(null);
   const knownNotificationIdsRef = useRef(null);
-  const notificationPreferencesRef = useRef(
-    Object.fromEntries(
-      DEFAULT_NOTIFICATION_SETTINGS.map(({ id, enabled }) => [id, enabled])
-    )
-  );
-
-  const getNotificationPreferenceKey = (notification) => {
-    if (notification.mentioned || notification.type === "mention") return "mentions";
-    const type = String(notification.type || "").toLowerCase();
-    const typeToPreference = {
-      comment: "comments",
-      comments: "comments",
-      reply: "comments",
-      message: "direct-messages",
-      "direct-message": "direct-messages",
-      task: "tasks",
-      project: "project-updates",
-      "project-update": "project-updates",
-      "due-date": "due-dates",
-      reminder: "reminders",
-      security: "security",
-      "weekly-summary": "weekly-summary",
-    };
-    return typeToPreference[type] || null;
-  };
 
   // Load unread notifications from the inbox API.
   const loadNotifications = async ({ notifyNew = false } = {}) => {
@@ -343,13 +64,6 @@ const NotificationSettings = ({ theme = "dark" }) => {
       ) {
         newNotifications.forEach((item) => {
           if (item.isSent || item.unread === false) return;
-          const preferenceKey = getNotificationPreferenceKey(item);
-          if (
-            preferenceKey &&
-            notificationPreferencesRef.current[preferenceKey] === false
-          ) {
-            return;
-          }
 
           try {
             const browserNotification = new window.Notification(
@@ -378,28 +92,8 @@ const NotificationSettings = ({ theme = "dark" }) => {
   useEffect(() => {
     loadNotifications();
 
-    inboxApi
-      .getSettings()
-      .then((data) => {
-        if (data && typeof data === "object") {
-          notificationPreferencesRef.current = {
-            ...notificationPreferencesRef.current,
-            ...data,
-          };
-        }
-      })
-      .catch((err) => {
-        console.warn("Unable to fetch notification preferences:", err);
-      });
-
     const handleSync = () => {
       loadNotifications({ notifyNew: true });
-    };
-    const handleSettingsChanged = (event) => {
-      notificationPreferencesRef.current = {
-        ...notificationPreferencesRef.current,
-        ...event.detail,
-      };
     };
 
     const pollId = window.setInterval(
@@ -407,18 +101,10 @@ const NotificationSettings = ({ theme = "dark" }) => {
       30_000
     );
     window.addEventListener("nexus:notifications-changed", handleSync);
-    window.addEventListener(
-      "nexus:notification-settings-changed",
-      handleSettingsChanged
-    );
     window.addEventListener("focus", handleSync);
     return () => {
       window.clearInterval(pollId);
       window.removeEventListener("nexus:notifications-changed", handleSync);
-      window.removeEventListener(
-        "nexus:notification-settings-changed",
-        handleSettingsChanged
-      );
       window.removeEventListener("focus", handleSync);
     };
   }, []);
@@ -437,13 +123,11 @@ const NotificationSettings = ({ theme = "dark" }) => {
     const handleOutsideClick = (e) => {
       if (!containerRef.current?.contains(e.target)) {
         setIsOpen(false);
-        setCurrentView("unread");
       }
     };
     const handleKeyDown = (e) => {
       if (e.key === "Escape") {
         setIsOpen(false);
-        setCurrentView("unread");
       }
     };
 
@@ -528,7 +212,7 @@ const NotificationSettings = ({ theme = "dark" }) => {
   };
 
   return (
-    <div className="notification-settings" data-theme={theme} ref={containerRef}>
+    <div className="notification-inbox" data-theme={theme} ref={containerRef}>
       {/* Bell Toggle Icon Button with Unread Badge */}
       <button
         type="button"
@@ -537,10 +221,7 @@ const NotificationSettings = ({ theme = "dark" }) => {
         aria-label={`Notifications (${unreadCount} unread)`}
         title={unreadCount > 0 ? `${unreadCount} unread notification${unreadCount === 1 ? "" : "s"}` : "Notifications"}
         aria-expanded={isOpen}
-        onClick={() => {
-          setIsOpen((prev) => !prev);
-          if (!isOpen) setCurrentView("unread");
-        }}
+        onClick={() => setIsOpen((prev) => !prev)}
       >
         <Bell size={18} />
         {unreadCount > 0 && (
@@ -556,18 +237,9 @@ const NotificationSettings = ({ theme = "dark" }) => {
           className="notification-dropdown"
           data-theme={theme}
           role="dialog"
-          aria-label={currentView === "settings" ? "Notification settings" : "Unread notifications"}
+          aria-label="Unread notifications"
         >
-          {currentView === "settings" ? (
-            /* Notification Settings Panel */
-            <NotificationSettingsPanel
-              theme={theme}
-              onBack={() => setCurrentView("unread")}
-              onClose={() => setIsOpen(false)}
-            />
-          ) : (
-            /* UNREAD NOTIFICATIONS VIEW ONLY */
-            <div className="unread-notifications-view">
+          <div className="unread-notifications-view">
               {/* Header */}
               <div className="notification-header">
                 <div className="notification-header-title-group">
@@ -595,15 +267,6 @@ const NotificationSettings = ({ theme = "dark" }) => {
                       <CheckCheck size={16} />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="notif-header-action-btn"
-                    onClick={() => setCurrentView("settings")}
-                    title="Notification settings"
-                    aria-label="Open notification settings"
-                  >
-                    <SettingsIcon size={16} />
-                  </button>
                   <button
                     type="button"
                     className="notification-close"
@@ -703,16 +366,6 @@ const NotificationSettings = ({ theme = "dark" }) => {
               <div className="notification-footer">
                 <button
                   type="button"
-                  className="notif-footer-settings-btn"
-                  onClick={() => setCurrentView("settings")}
-                  title="Configure notifications"
-                >
-                  <SettingsIcon size={13} />
-                  <span>Notification Settings</span>
-                </button>
-
-                <button
-                  type="button"
                   className="notif-footer-inbox-btn"
                   onClick={() => handleOpenInbox()}
                   title="Open full Inbox"
@@ -722,11 +375,10 @@ const NotificationSettings = ({ theme = "dark" }) => {
                 </button>
               </div>
             </div>
-          )}
         </div>
       )}
     </div>
   );
 };
 
-export default NotificationSettings;
+export default NotificationInbox;

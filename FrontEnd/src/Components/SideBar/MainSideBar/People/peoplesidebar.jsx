@@ -1,12 +1,20 @@
 import { useState } from "react";
+import { MessageCircle, ShieldCheck } from "lucide-react";
 import SubSidebarAurora from "../../Common/SubSidebarAurora";
 import "./peoplesidebar.css";
 
-const PeopleSidebar = ({ activeItem: propActiveItem, onNavigate }) => {
+const PeopleSidebar = ({
+  activeItem: propActiveItem,
+  onNavigate,
+  currentUser,
+  rolePermissions,
+}) => {
   const [internalActiveItem, setInternalActiveItem] = useState("Members");
   const [teamExpanded, setTeamExpanded] = useState(true);
 
   const activeItem = propActiveItem || internalActiveItem;
+  const effectiveRole =
+    rolePermissions?.current_role || currentUser?.role || "user";
 
   const handleNavigate = (item) => {
     setInternalActiveItem(item);
@@ -20,15 +28,12 @@ const PeopleSidebar = ({ activeItem: propActiveItem, onNavigate }) => {
       <PeopleSidebar.Header title="People" />
 
       <PeopleSidebar.Content>
-        <PeopleSidebar.ProfileItem
-          active={activeItem === "Profile" || activeItem === "Directory"}
-          onClick={() => handleNavigate("Profile")}
-        />
         <PeopleSidebar.TeamSection
           expanded={teamExpanded}
           onToggle={() => setTeamExpanded(!teamExpanded)}
           onNavigate={handleNavigate}
           activeItem={activeItem}
+          canUseTeamLeadsChat={effectiveRole === "team_lead"}
         />
       </PeopleSidebar.Content>
 
@@ -62,29 +67,6 @@ PeopleSidebar.Content = ({ children }) => {
 };
 
 /* -----------------------------------
-   Profile Item
------------------------------------ */
-
-PeopleSidebar.ProfileItem = ({ active, onClick }) => {
-  return (
-    <button
-      className={`people-sidebar__item ${
-        active ? "people-sidebar__item--active" : ""
-      }`}
-      onClick={onClick}
-    >
-      <span className="people-sidebar__avatar people-sidebar__avatar--profile">
-        👥
-      </span>
-
-      <span className="people-sidebar__label">
-        Directory
-      </span>
-    </button>
-  );
-};
-
-/* -----------------------------------
    Team Section
 ----------------------------------- */
 
@@ -93,6 +75,7 @@ PeopleSidebar.TeamSection = ({
   onToggle,
   onNavigate,
   activeItem,
+  canUseTeamLeadsChat,
 }) => {
   return (
     <div className="people-sidebar__team">
@@ -135,7 +118,30 @@ PeopleSidebar.TeamSection = ({
           >
             Teams & Squads
           </button>
-
+          <button
+            className={`people-sidebar__sub-item people-sidebar__chat-item ${
+              activeItem === "Team Chat"
+                ? "people-sidebar__sub-item--active"
+                : ""
+            }`}
+            onClick={() => onNavigate("Team Chat")}
+          >
+            <MessageCircle size={14} />
+            Team Chat
+          </button>
+          {canUseTeamLeadsChat && (
+            <button
+              className={`people-sidebar__sub-item people-sidebar__chat-item ${
+                activeItem === "Team Leads Chat"
+                  ? "people-sidebar__sub-item--active"
+                  : ""
+              }`}
+              onClick={() => onNavigate("Team Leads Chat")}
+            >
+              <ShieldCheck size={14} />
+              Team Leads Chat
+            </button>
+          )}
           <button
             className={`people-sidebar__sub-item ${
               activeItem === "Invitations"

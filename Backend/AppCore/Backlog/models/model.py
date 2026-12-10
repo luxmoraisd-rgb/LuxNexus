@@ -8,6 +8,13 @@ from django.contrib.auth import get_user_model
 User = get_user_model()
 
 
+class VisibleTaskManager(models.Manager):
+    use_in_migrations = True
+
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted_at__isnull=True)
+
+
 class Board(models.Model):
     """Represents a project/board (e.g. LUX Tasks board)."""
     name = models.CharField(max_length=255, default="Tasks")
@@ -162,10 +169,15 @@ class Task(models.Model):
     comments_count = models.IntegerField(default=0)
     due_date = models.CharField(max_length=100, blank=True, null=True, default="")
     order = models.IntegerField(default=0)
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    objects = VisibleTaskManager()
+    all_objects = models.Manager()
 
     class Meta:
+        base_manager_name = "all_objects"
+        default_manager_name = "objects"
         ordering = ['order', 'id']
 
     def __str__(self):
@@ -174,6 +186,12 @@ class Task(models.Model):
     def save(self, *args, **kwargs):
         if not self.task_key and self.board:
             # Auto-assign task_key e.g. LUX-004
-            total = self.board.tasks.count() + 1
+            total = Task.all_objects.filter(board=self.board).count() + 1
             self.task_key = f"{self.board.key}-{total:03d}"
         super().save(*args, **kwargs)
+
+    def soft_delete(self, deleted_at=None):
+        from django.utils import timezone
+
+        self.deleted_at = deleted_at or timezone.now()
+        self.save(update_fields=["deleted_at"])

@@ -6,6 +6,7 @@ from .password_reset import ResetPasswordView, SendOTPView, VerifyOTPView
 from .profile import ProfileAvatarView, ProfileView
 from .signup import SignupView
 from .invitations import (
+    AdminTeamInvitationView,
     AcceptInvitationView,
     InvitationPreviewView,
     TeamInvitationView,
@@ -21,6 +22,7 @@ __all__ = [
     "ChangePasswordView",
     "GoogleAuthView",
     "AcceptInvitationView",
+    "AdminTeamInvitationView",
     "InvitationPreviewView",
     "ProfileAvatarView",
     "ProfileView",

@@ -1,5 +1,5 @@
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from bson import ObjectId
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
@@ -44,5 +44,17 @@ class MongoTokenAuthentication(BaseAuthentication):
         )
         if user_document is None:
             raise AuthenticationFailed("User account is unavailable.")
+
+        last_used_at = token_document.get("last_used_at")
+        if isinstance(last_used_at, datetime) and last_used_at.tzinfo is None:
+            last_used_at = last_used_at.replace(tzinfo=timezone.utc)
+        if (
+            not isinstance(last_used_at, datetime)
+            or now - last_used_at >= timedelta(minutes=1)
+        ):
+            database.tokens.update_one(
+                {"_id": token_document["_id"]},
+                {"$set": {"last_used_at": now}},
+            )
 
         return MongoUser.from_document(user_document), token

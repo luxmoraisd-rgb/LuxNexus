@@ -1,4 +1,3 @@
-from django.conf import settings
 from rest_framework.permissions import BasePermission
 
 from ..db import get_database
@@ -87,18 +86,12 @@ def get_role_policies():
 
 
 def is_configured_admin(user):
-    email = str(getattr(user, "email", "") or "").strip().lower()
-    return (
-        getattr(user, "role", "user") == "admin"
-        and email in settings.NEXUS_ADMIN_EMAILS
-    )
+    return getattr(user, "role", "user") == "admin"
 
 
 def get_effective_role(user):
     role = getattr(user, "role", "user")
-    if role == "admin" and not is_configured_admin(user):
-        return "user"
-    return role
+    return role if role in ROLE_LABELS else "user"
 
 
 def has_role_permission(user, permission):

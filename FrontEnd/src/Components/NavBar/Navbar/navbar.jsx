@@ -10,8 +10,7 @@ import {
   X,
 } from "lucide-react";
 
-import NotificationSettings from "../Settings/Notification/notifysettings";
-import IntegrateButton from "../Integrate/integrate";
+import NotificationInbox from "../Notifications/NotificationInbox";
 import AdminChat from "../Chat/AdminChat";
 
 import "./navbar.css";
@@ -236,9 +235,7 @@ const Navbar = ({
         ) : (
           <>
             <AdminChat currentUser={currentUser} theme={theme} />
-            <NotificationSettings theme={theme} />
-
-            <IntegrateButton theme={theme} />
+            <NotificationInbox theme={theme} />
 
             <button
               className="nav-icon-btn"

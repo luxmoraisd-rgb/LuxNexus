@@ -80,10 +80,21 @@ export const authApi = {
     email: credentials.email,
     password: credentials.password,
     remember_me: Boolean(credentials.rememberMe),
+    login_mode: credentials.loginMode || 'employee',
   };
 
   return await authClient.post('/login/', payload);
 },
+
+  getAdminInvitations: async () => {
+    const response = await authClient.get('/admin/invitations/');
+    return response.data;
+  },
+
+  sendAdminInvitation: async (invitation) => {
+    const response = await authClient.post('/admin/invitations/', invitation);
+    return response.data;
+  },
 
   /**
    * User Sign Up

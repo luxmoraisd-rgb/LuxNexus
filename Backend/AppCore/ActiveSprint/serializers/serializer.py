@@ -11,7 +11,13 @@ User = get_user_model()
 STORY_POINT_VALUES = {1, 2, 3, 5, 7, 9, 10, 12, 13}
 
 
+class StringPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
+    def to_representation(self, value):
+        return str(getattr(value, "pk", value))
+
+
 class UserSerializer(serializers.ModelSerializer):
+    id = serializers.CharField(read_only=True)
     display_name = serializers.SerializerMethodField()
     initials = serializers.SerializerMethodField()
 
@@ -30,21 +36,24 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class BoardSerializer(serializers.ModelSerializer):
+    id = serializers.CharField(read_only=True)
+
     class Meta:
         model = Board
         fields = ['id', 'name', 'key', 'description', 'created_at', 'updated_at']
 
 
 class TaskSerializer(serializers.ModelSerializer):
+    id = serializers.CharField(read_only=True)
     board = BoardSerializer(read_only=True)
-    board_id = serializers.PrimaryKeyRelatedField(
+    board_id = StringPrimaryKeyRelatedField(
         queryset=Board.objects.all(), source='board', write_only=True, required=False
     )
-    sprint = serializers.PrimaryKeyRelatedField(read_only=True)
-    sprint_id = serializers.PrimaryKeyRelatedField(
+    sprint = StringPrimaryKeyRelatedField(read_only=True)
+    sprint_id = StringPrimaryKeyRelatedField(
         queryset=Sprint.objects.all(), source='sprint', write_only=True, required=False, allow_null=True
     )
-    owner_id = serializers.PrimaryKeyRelatedField(
+    owner_id = StringPrimaryKeyRelatedField(
         queryset=User.objects.all(), source='owner', write_only=True, required=False, allow_null=True
     )
     owner = UserSerializer(read_only=True)
@@ -95,8 +104,9 @@ class TaskSerializer(serializers.ModelSerializer):
 
 
 class SprintSerializer(serializers.ModelSerializer):
+    id = serializers.CharField(read_only=True)
     board = BoardSerializer(read_only=True)
-    board_id = serializers.PrimaryKeyRelatedField(
+    board_id = StringPrimaryKeyRelatedField(
         queryset=Board.objects.all(), source='board', write_only=True, required=False
     )
     total_sp = serializers.ReadOnlyField()
@@ -128,7 +138,7 @@ class SprintSerializer(serializers.ModelSerializer):
 
 
 class SprintCapacitySerializer(serializers.Serializer):
-    sprint_id = serializers.IntegerField(source='id')
+    sprint_id = serializers.CharField(source='id')
     name = serializers.CharField()
     total_sp = serializers.IntegerField()
     capacity_limit = serializers.IntegerField()
@@ -151,8 +161,9 @@ class SprintGoalSerializer(serializers.Serializer):
 
 
 class BoardColumnSerializer(serializers.ModelSerializer):
+    id = serializers.CharField(read_only=True)
     board = BoardSerializer(read_only=True)
-    board_id = serializers.PrimaryKeyRelatedField(
+    board_id = StringPrimaryKeyRelatedField(
         queryset=Board.objects.all(), source='board', write_only=True, required=False
     )
 
@@ -175,8 +186,9 @@ class BoardColumnSerializer(serializers.ModelSerializer):
 
 
 class BoardViewSerializer(serializers.ModelSerializer):
+    id = serializers.CharField(read_only=True)
     board = BoardSerializer(read_only=True)
-    board_id = serializers.PrimaryKeyRelatedField(
+    board_id = StringPrimaryKeyRelatedField(
         queryset=Board.objects.all(), source='board', write_only=True, required=False
     )
 

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import authApi, { API_BASE_URL } from '../authApi';
 import GoogleAuthModal from '../GoogleAuthModal';
 import { validateGoogleAccountInput } from '../googleAuthUtils';
+import { getAppPath } from '../../../appPath.js';
 import './signin.css';
 
 const GoogleIcon = () => (
@@ -118,7 +119,10 @@ const DecorativeBackgroundRight = () => (
 
 const navigateTo = (url) => {
   if (typeof window !== 'undefined' && url) {
-    window.location.assign(url);
+    const destination = url.startsWith('/') && !url.startsWith('//')
+      ? getAppPath(url)
+      : url;
+    window.location.assign(destination);
   }
 };
 
@@ -351,6 +355,7 @@ const Signin = ({
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [loginMode, setLoginMode] = useState('admin');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -362,6 +367,16 @@ const Signin = ({
 
   const handleRememberMeChange = (e) => {
     setRememberMe(e.target.checked);
+  };
+
+  const handleLoginModeChange = (mode) => {
+    if (mode === loginMode || isLoading || isGoogleLoading) return;
+    setLoginMode(mode);
+    setPassword('');
+    setFieldErrors({});
+    setAuthError('');
+    setAuthSuccess('');
+    setShowGoogleChooser(false);
   };
 
   const validateEmail = (val) => {
@@ -411,6 +426,7 @@ const Signin = ({
         username: email.trim(),
         password,
         rememberMe,
+        loginMode,
       });
 
       const data = response.data;
@@ -421,6 +437,15 @@ const Signin = ({
         throw error;
       }
       const user = data.user || data.data?.user || { email: email.trim(), name: email.trim().split('@')[0] };
+      if (loginMode === 'admin' ? user.role !== 'admin' : user.role === 'admin') {
+        const error = new Error(
+          loginMode === 'admin'
+            ? 'This account is not authorized for Admin access.'
+            : 'Admin accounts must use the Admin login mode.'
+        );
+        error.code = 'LOGIN_MODE_MISMATCH';
+        throw error;
+      }
 
       
       sessionStorage.setItem('token', token);
@@ -433,7 +458,11 @@ const Signin = ({
       sessionStorage.setItem('session_login_time', new Date().toISOString());
 
       setIsLoading(false);
-      setAuthSuccess('Welcome back! Successfully logged in. Redirecting to home...');
+      setAuthSuccess(
+        loginMode === 'admin'
+          ? 'Admin access confirmed. Opening the Admin Dashboard...'
+          : 'Welcome back! Successfully logged in. Redirecting to home...'
+      );
 
       setTimeout(() => {
         if (onLoginSuccess) {
@@ -462,7 +491,9 @@ const Signin = ({
         (Array.isArray(resData?.email) ? resData.email[0] : resData?.email) ||
         (Array.isArray(resData?.non_field_errors) ? resData.non_field_errors[0] : resData?.non_field_errors) ||
         (Array.isArray(resData?.password) ? resData.password[0] : resData?.password) ||
-        (err.code === 'MISSING_AUTH_TOKEN' ? err.message : null);
+        (err.code === 'MISSING_AUTH_TOKEN' || err.code === 'LOGIN_MODE_MISMATCH'
+          ? err.message
+          : null);
 
       const errorMessage =
         rawError ||
@@ -498,6 +529,7 @@ const Signin = ({
   };
 
   const handleSelectGoogleAccount = async (selectedAccount) => {
+    if (loginMode === 'admin') return;
     setAuthError('');
     setAuthSuccess('');
 
@@ -668,8 +700,39 @@ const Signin = ({
             </div>
 
             <div className="auth-card-header auth-stagger-item auth-stagger-2">
-              <h1 className="auth-card-title">Log in to your account</h1>
-              <p className="auth-card-subtitle">Access your projects, sprints, and tasks</p>
+              <h1 className="auth-card-title">Login to Your Account</h1>
+              <p className="auth-card-subtitle">
+                {loginMode === 'admin'
+                  ? 'Sign in to manage your Nexus workspace'
+                  : 'Access your projects, sprints, and tasks'}
+              </p>
+            </div>
+
+            <div
+              className="auth-mode-switch auth-stagger-item"
+              data-mode={loginMode}
+              role="group"
+              aria-label="Choose login mode"
+            >
+              <span className="auth-mode-indicator" aria-hidden="true" />
+              <button
+                type="button"
+                className={`auth-mode-option ${loginMode === 'admin' ? 'is-selected' : ''}`}
+                aria-pressed={loginMode === 'admin'}
+                onClick={() => handleLoginModeChange('admin')}
+                disabled={isLoading || isGoogleLoading}
+              >
+                Admin
+              </button>
+              <button
+                type="button"
+                className={`auth-mode-option ${loginMode === 'employee' ? 'is-selected' : ''}`}
+                aria-pressed={loginMode === 'employee'}
+                onClick={() => handleLoginModeChange('employee')}
+                disabled={isLoading || isGoogleLoading}
+              >
+                Employee
+              </button>
             </div>
 
           {/* Error Banner */}
@@ -695,14 +758,14 @@ const Signin = ({
             {/* Email Field */}
             <div className="auth-field-group auth-stagger-item auth-stagger-3">
               <label htmlFor="auth-email" className="auth-field-label">
-                Registered Email
+                {loginMode === 'admin' ? 'Admin Email' : 'Work Email'}
               </label>
               <div className="auth-input-wrapper">
                 <input
                   id="auth-email"
                   type="email"
                   className={`auth-input ${fieldErrors.email ? 'auth-input-error' : ''}`}
-                  placeholder="name@company.com"
+                  placeholder={loginMode === 'admin' ? 'admin@company.com' : 'name@company.com'}
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
@@ -811,46 +874,55 @@ const Signin = ({
             </div>
           </form>
 
-          {/* SSO Section - Google Only */}
-          <div className="auth-divider-container auth-stagger-item auth-stagger-7">
-            <span className="auth-divider-line" />
-            <span className="auth-divider-text">Or continue with</span>
-            <span className="auth-divider-line" />
-          </div>
+          {loginMode === 'employee' && (
+            <>
+              <div className="auth-divider-container auth-stagger-item auth-stagger-7">
+                <span className="auth-divider-line" />
+                <span className="auth-divider-text">Or continue with</span>
+                <span className="auth-divider-line" />
+              </div>
 
-          <div className="auth-sso-group auth-stagger-item auth-stagger-7">
-            <button
-              id="auth-sso-google"
-              type="button"
-              className="auth-sso-btn"
-              onClick={handleOpenGoogleChooser}
-              disabled={isLoading || isGoogleLoading}
-            >
-              {isGoogleLoading ? (
-                <>
-                  <span className="auth-spinner auth-spinner-blue" aria-hidden="true" />
-                  <span>Signing in with Google...</span>
-                </>
-              ) : (
-                <>
-                  <GoogleIcon />
-                  <span>Continue with Google</span>
-                </>
-              )}
-            </button>
-          </div>
+              <div className="auth-sso-group auth-stagger-item auth-stagger-7">
+                <button
+                  id="auth-sso-google"
+                  type="button"
+                  className="auth-sso-btn"
+                  onClick={handleOpenGoogleChooser}
+                  disabled={isLoading || isGoogleLoading}
+                >
+                  {isGoogleLoading ? (
+                    <>
+                      <span className="auth-spinner auth-spinner-blue" aria-hidden="true" />
+                      <span>Signing in with Google...</span>
+                    </>
+                  ) : (
+                    <>
+                      <GoogleIcon />
+                      <span>Continue with Google</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </>
+          )}
 
           {/* Bottom Card Link */}
           <div className="auth-card-footer-links auth-stagger-item auth-stagger-8">
-            <span>Don't have an account?</span>
-            <button
-              id="auth-to-signup-btn"
-              type="button"
-              className="auth-card-link-btn"
-              onClick={handleSignUpClick}
-            >
-              Sign up
-            </button>
+            {loginMode === 'employee' ? (
+              <>
+                <span>Don't have an account?</span>
+                <button
+                  id="auth-to-signup-btn"
+                  type="button"
+                  className="auth-card-link-btn"
+                  onClick={handleSignUpClick}
+                >
+                  Sign up
+                </button>
+              </>
+            ) : (
+              <span>Admin accounts are provisioned by a configured workspace Admin.</span>
+            )}
           </div>
           </div>
         </main>

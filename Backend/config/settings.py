@@ -17,6 +17,7 @@ ALLOWED_HOSTS = [
 ]
 
 INSTALLED_APPS = [
+    "config.apps.NexusManagementConfig",
     "config.apps.MongoContentTypesConfig",
     "config.apps.MongoAuthConfig",
     "corsheaders",
@@ -24,6 +25,7 @@ INSTALLED_APPS = [
     "django_mongodb_backend",
     "AppCore.apps.AppCoreConfig",
     "AppCore.Backlog.apps.BacklogConfig",
+    "AppCore.ActiveSprint.apps.ActiveSprintConfig",
 ]
 
 DATABASES = {
@@ -110,11 +112,6 @@ EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "false").lower() == "true"
 EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@example.com")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
-NEXUS_ADMIN_EMAILS = frozenset(
-    email.strip().lower()
-    for email in os.getenv("NEXUS_ADMIN_EMAILS", "").split(",")
-    if email.strip()
-)
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True

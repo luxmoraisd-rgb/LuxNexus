@@ -11,6 +11,7 @@ import {
 
 import { authClient } from "./Components/Auth/authApi";
 import LoadingScreen from "./Components/LoadingScreen";
+import ChatWindowHost from "./Components/PrivateChat/ChatWindowHost";
 import "./App.css";
 const Navbar = lazy(() => import("./Components/NavBar/Navbar/navbar"));
 const MainSidebar = lazy(() => import("./Components/SideBar/MainSideBar/Mainsidebar/mainsidebar"));
@@ -41,14 +42,20 @@ const Signup = lazy(() => import("./Components/Auth/SignUp/signup"));
 const ForgotPassword = lazy(() => import("./Components/Auth/ForgotPass/forgotpassword"));
 const AcceptInvite = lazy(() => import("./Components/Auth/AcceptInvite"));
 const GoalsPage = lazy(() => import("./Components/SideBar/SubSideBar/Goals/GoalsPage"));
+const AdminPortal = lazy(() => import("./Components/Admin/AdminPortal"));
+const TrashPage = lazy(() => import("./Components/Trash/TrashPage"));
 
 const isAllowedRouteForRole = (pathname, role) => {
   const path = pathname.replace(/\/+$/, "") || "/";
+  const isAdminRoute = /^\/admin(?:\/|$)/.test(path);
+  if (role === "admin") return isAdminRoute;
+  if (isAdminRoute) return false;
   if (/^\/(profile|settings)(\/|$)/.test(path)) return true;
   return ["admin", "team_lead", "user"].includes(role);
 };
 
 const getRoleHome = (role) => {
+  if (role === "admin") return "/admin";
   if (role === "team_lead") return "/work/portfolios";
   if (role === "user") return "/strategy/reports";
   return "/home";
@@ -74,10 +81,15 @@ const clearStoredAuth = () => {
   }
 };
 
-const PeopleRouteWrapper = ({ theme, onTabChange }) => {
+const PeopleRouteWrapper = ({
+  theme,
+  onTabChange,
+  currentUser,
+  rolePermissions,
+}) => {
   const { subTab } = useParams();
   const validTab =
-    subTab === "teams" || subTab === "invitations"
+    ["teams", "invitations", "team-chat", "team-leads-chat"].includes(subTab)
       ? subTab
       : "members";
   return (
@@ -85,8 +97,8 @@ const PeopleRouteWrapper = ({ theme, onTabChange }) => {
       theme={theme}
       activeTab={validTab}
       onTabChange={onTabChange}
-      currentUser={null}
-      rolePermissions={null}
+      currentUser={currentUser}
+      rolePermissions={rolePermissions}
     />
   );
 };
@@ -160,11 +172,22 @@ const AppContent = () => {
   }, [theme]);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [workSidebarWidth, setWorkSidebarWidth] = useState(() => {
+    const savedWidth = localStorage.getItem("nexus_work_sidebar_width");
+    const width = Number(savedWidth);
+    return savedWidth && Number.isFinite(width)
+      ? Math.min(360, Math.max(190, width))
+      : 240;
+  });
 
   const [activeItem, setActiveItem] = useState("work");
   const [activeSubItem, setActiveSubItem] = useState("home");
   const [trackerView, setTrackerView] = useState("Goals");
   const [peopleTab, setPeopleTab] = useState("members");
+
+  useEffect(() => {
+    localStorage.setItem("nexus_work_sidebar_width", String(workSidebarWidth));
+  }, [workSidebarWidth]);
 
   const currentView = (() => {
     const pathname = location.pathname.toLowerCase();
@@ -277,9 +300,9 @@ const AppContent = () => {
     if (!isAuthenticated && !isAuthRoute) {
       navigate("/signin", { replace: true, state: { from: location.pathname } });
     } else if (isAuthenticated && (location.pathname === "/signin" || location.pathname === "/login")) {
-      navigate("/home", { replace: true });
+      navigate(currentUser?.role === "admin" ? "/admin" : "/home", { replace: true });
     }
-  }, [isAuthenticated, isAuthRoute, location.pathname, navigate]);
+  }, [isAuthenticated, isAuthRoute, location.pathname, navigate, currentUser?.role]);
 
   useEffect(() => {
     if (location.pathname.startsWith("/profile")) {
@@ -321,6 +344,7 @@ const AppContent = () => {
     location.pathname === "/projects" ||
     location.pathname.startsWith("/projects/");
   const isPortfoliosRoute = location.pathname === "/work/portfolios" || location.pathname === "/portfolios";
+  const isTrashRoute = normalizedPath === "/trash";
   const isGoalsRoute = location.pathname === "/strategy/goals" || location.pathname === "/goals";
   const isStrategyMapRoute = location.pathname === "/strategy/strategy-map" || location.pathname === "/strategy-map";
   const isTeamGoalsRoute = location.pathname === "/strategy/team-goals" || location.pathname === "/team-goals";
@@ -329,12 +353,14 @@ const AppContent = () => {
   const isPeopleRoute = location.pathname.startsWith("/people");
   const isKnowledgeRoute = normalizedPath === "/knowledge" || normalizedPath === "/meetings";
 
-  const isWorkSubRoute = isTasksRoute || isBacklogRoute || isActiveSprintRoute || isAllSprintsRoute || isSprintOverviewRoute || isInboxRoute || isProjectsRoute || isPortfoliosRoute;
+  const isWorkSubRoute = isTasksRoute || isBacklogRoute || isActiveSprintRoute || isAllSprintsRoute || isSprintOverviewRoute || isInboxRoute || isProjectsRoute || isPortfoliosRoute || isTrashRoute;
   const isStrategySubRoute = isGoalsRoute || isStrategyMapRoute || isTeamGoalsRoute || isReportsRoute || isResourcingRoute;
   const isHomeRoute = normalizedPath === "/" || normalizedPath === "/home";
   const selectedActiveItem = isWorkSubRoute ? "work" : isStrategySubRoute ? "strategy" : isPeopleRoute ? "people" : isKnowledgeRoute ? "knowledge" : isHomeRoute && currentView === "dashboard" ? "work" : activeItem;
   const selectedActiveSubItem = isInboxRoute
     ? "inbox"
+    : isTrashRoute
+      ? "trash"
     : isProjectsRoute
       ? "projects"
       : isPortfoliosRoute
@@ -370,6 +396,8 @@ const AppContent = () => {
         navigate("/work/all-sprints");
       } else if (targetSub === "inbox" || isInboxRoute) {
         navigate("/work/inbox");
+      } else if (targetSub === "trash" || isTrashRoute) {
+        navigate("/trash");
       } else {
         setActiveSubItem("home");
         navigate("/");
@@ -439,6 +467,10 @@ const AppContent = () => {
     }
     if (item === "portfolios") {
       navigate("/work/portfolios");
+      return;
+    }
+    if (item === "trash") {
+      navigate("/trash");
       return;
     }
     navigate("/home");
@@ -547,6 +579,8 @@ const AppContent = () => {
     const invitationToken = new URLSearchParams(location.search).get("invite");
     if (invitationToken) {
       navigate(`/accept-invite?token=${encodeURIComponent(invitationToken)}`);
+    } else if (user?.role === "admin") {
+      navigate("/admin");
     } else {
       const requestedPath = location.state?.from;
       navigate(
@@ -690,6 +724,14 @@ const AppContent = () => {
     return <Navigate to={getRoleHome(effectiveRole)} replace />;
   }
 
+  if (effectiveRole === "admin") {
+    return (
+      <Suspense fallback={<LoadingScreen message="Loading Admin Dashboard..." />}>
+        <AdminPortal currentUser={currentUser} onLogout={handleLogout} />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="app" data-theme={theme}>
 
@@ -763,6 +805,7 @@ const AppContent = () => {
               <MainSidebar
                 activeItem={selectedActiveItem}
                 setActiveItem={handleMainItemSelect}
+                onLogout={handleLogout}
               />
             </Suspense>
           </div>
@@ -770,14 +813,18 @@ const AppContent = () => {
           {/* SUB SIDEBAR */}
           {selectedActiveItem === "work" && (
             <div
-              className={`sub-wrapper ${
+              className={`sub-wrapper work-sub-wrapper ${
                 sidebarOpen ? "open" : "closed"
               }`}
+              style={{ "--work-sub-sidebar-width": `${workSidebarWidth}px` }}
             >
               <Suspense fallback={<LoadingScreen />}>
                 <SubSidebar
                   activeMenu={selectedActiveSubItem}
                   onMenuSelect={handleSubItemSelect}
+                  currentUser={currentUser}
+                  sidebarWidth={workSidebarWidth}
+                  onSidebarWidthChange={setWorkSidebarWidth}
                 />
               </Suspense>
             </div>
@@ -847,7 +894,11 @@ const AppContent = () => {
               <Suspense fallback={<LoadingScreen />}>
                 <PeopleSidebar
                   activeItem={
-                    location.pathname === "/people/teams"
+                    location.pathname === "/people/team-chat"
+                      ? "Team Chat"
+                      : location.pathname === "/people/team-leads-chat"
+                        ? "Team Leads Chat"
+                        : location.pathname === "/people/teams"
                       ? "Teams"
                       : location.pathname === "/people/invitations"
                         ? "Invitations"
@@ -857,6 +908,8 @@ const AppContent = () => {
                             ? "Invitations"
                             : "Members"
                   }
+                  currentUser={currentUser}
+                  rolePermissions={rolePermissions}
                   onNavigate={(item) => {
                     if (item === "Teams") {
                       setPeopleTab("teams");
@@ -864,6 +917,12 @@ const AppContent = () => {
                     } else if (item === "Invitations") {
                       setPeopleTab("invitations");
                       navigate("/people/invitations");
+                    } else if (item === "Team Chat") {
+                      setPeopleTab("team-chat");
+                      navigate("/people/team-chat");
+                    } else if (item === "Team Leads Chat") {
+                      setPeopleTab("team-leads-chat");
+                      navigate("/people/team-leads-chat");
                     } else {
                       setPeopleTab("members");
                       navigate("/people");
@@ -917,6 +976,8 @@ const AppContent = () => {
                 element={
                   <PeopleRouteWrapper
                     theme={theme}
+                    currentUser={currentUser}
+                    rolePermissions={rolePermissions}
                     onTabChange={(tab) => {
                       setPeopleTab(tab);
                       navigate(tab === "members" ? "/people" : `/people/${tab}`);
@@ -928,6 +989,18 @@ const AppContent = () => {
               <Route path="/meetings" element={<Suspense fallback={<LoadingScreen message="Loading meetings..." />}><MeetingsPage currentUser={currentUser} rolePermissions={rolePermissions} /></Suspense>} />
               <Route path="/knowledge/reports" element={<Navigate to="/strategy/reports" replace />} />
               <Route path="/reports" element={<Suspense fallback={<LoadingScreen message="Loading reports..." />}><Reports currentUser={currentUser} /></Suspense>} />
+              <Route
+                path="/trash"
+                element={
+                  effectiveRole === "team_lead" ? (
+                    <Suspense fallback={<LoadingScreen message="Loading Trash..." />}>
+                      <TrashPage />
+                    </Suspense>
+                  ) : (
+                    <Navigate to={getRoleHome(effectiveRole)} replace />
+                  )
+                }
+              />
               <Route
                 path="*"
                 element={activeItem === "work" && activeSubItem === "inbox" ? (
@@ -968,13 +1041,14 @@ const AppContent = () => {
         </div>
       )}
 
+      <ChatWindowHost currentUser={currentUser} />
     </div>
   );
 };
 
 
 const App = () => (
-  <BrowserRouter>
+  <BrowserRouter basename={import.meta.env.BASE_URL}>
     <AppContent />
   </BrowserRouter>
 );

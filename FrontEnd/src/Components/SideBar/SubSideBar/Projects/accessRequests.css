@@ -1,0 +1,220 @@
+.access-requests-panel {
+  margin: 0 0 24px;
+  padding: 20px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 16px;
+  background: rgba(15, 23, 42, 0.58);
+  color: #e2e8f0;
+}
+
+.access-requests-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.access-requests-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  border-radius: 11px;
+  background: rgba(99, 102, 241, 0.15);
+  color: #a5b4fc;
+}
+
+.access-requests-heading h2,
+.access-request-history h3 {
+  margin: 0;
+  color: #f8fafc;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.access-requests-heading p {
+  margin: 5px 0 0;
+  color: #94a3b8;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.access-request-form {
+  margin: 18px 0;
+}
+
+.access-request-role-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.access-request-form label {
+  display: block;
+  margin-bottom: 7px;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.access-request-select-row {
+  display: flex;
+  gap: 10px;
+}
+
+.access-request-form select {
+  min-width: 0;
+  flex: 1;
+  min-height: 40px;
+  padding: 0 11px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 9px;
+  outline: none;
+  background: rgba(15, 23, 42, 0.9);
+  color: #e2e8f0;
+  font-size: 12px;
+}
+
+.access-request-form select:focus {
+  border-color: rgba(129, 140, 248, 0.7);
+}
+
+.access-request-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(129, 140, 248, 0.4);
+  border-radius: 9px;
+  background: linear-gradient(135deg, #5558d8, #7174e8);
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+  transition: filter 0.18s ease, transform 0.18s ease;
+}
+
+.access-request-submit:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.access-request-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.access-request-history {
+  padding-top: 16px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.access-request-history h3 {
+  margin-bottom: 10px;
+  font-size: 12px;
+}
+
+.access-request-history ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.access-request-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 11px;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  border-radius: 9px;
+  background: rgba(30, 41, 59, 0.46);
+}
+
+.access-request-history li > span:first-child {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.access-request-history li strong {
+  overflow: hidden;
+  color: #e2e8f0;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.access-request-history li small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #8795ad;
+  font-size: 10px;
+}
+
+.access-request-status {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border-radius: 20px;
+  background: rgba(148, 163, 184, 0.13);
+  color: #cbd5e1;
+  font-size: 10px;
+  text-transform: capitalize;
+}
+
+.access-request-status.approved {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.access-request-status.rejected {
+  background: rgba(248, 113, 113, 0.13);
+  color: #fca5a5;
+}
+
+.access-request-message {
+  margin-top: 14px;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.access-request-message.error {
+  border-color: rgba(248, 113, 113, 0.25);
+  background: rgba(127, 29, 29, 0.18);
+  color: #fecaca;
+}
+
+.access-request-message.success {
+  border-color: rgba(52, 211, 153, 0.22);
+  background: rgba(6, 95, 70, 0.17);
+  color: #a7f3d0;
+}
+
+.access-request-empty {
+  margin: 0;
+  color: #8795ad;
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .access-request-select-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .access-request-role-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .access-request-submit {
+    width: 100%;
+  }
+}

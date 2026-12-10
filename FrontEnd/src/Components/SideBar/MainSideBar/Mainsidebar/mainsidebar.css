@@ -107,6 +107,96 @@
   position: relative;
   z-index: 2;
   min-height: 12px;
+  width: 100%;
+}
+
+.sidebar-logout {
+  display: grid;
+  width: 100%;
+  min-height: 48px;
+  place-items: center;
+  gap: 3px;
+  padding: 5px 2px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg, 10px);
+  background: transparent;
+  color: var(--app-muted, #94a3b8);
+  cursor: pointer;
+  font: inherit;
+}
+
+.sidebar-logout:hover {
+  border-color: rgba(248, 113, 113, 0.22);
+  background: rgba(248, 113, 113, 0.08);
+  color: #fca5a5;
+}
+
+.sidebar-logout span {
+  font-size: 9px;
+}
+
+.sidebar-logout-backdrop {
+  position: fixed;
+  z-index: 100002;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(5, 7, 12, 0.72);
+}
+
+.sidebar-logout-dialog {
+  position: relative;
+  width: min(390px, 100%);
+  padding: 24px;
+  border: 1px solid var(--app-border, rgba(255, 255, 255, 0.1));
+  border-radius: 14px;
+  background: var(--app-surface, #18191e);
+  color: var(--app-text, #f8fafc);
+  box-shadow: 0 20px 55px rgba(0, 0, 0, 0.45);
+}
+
+.sidebar-logout-dialog > button:first-child {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--app-muted, #94a3b8);
+  cursor: pointer;
+}
+
+.sidebar-logout-dialog h2 {
+  margin: 0 25px 8px 0;
+  font-size: 18px;
+}
+
+.sidebar-logout-dialog p {
+  margin: 0;
+  color: var(--app-muted, #94a3b8);
+  font-size: 13px;
+}
+
+.sidebar-logout-dialog > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 22px;
+}
+
+.sidebar-logout-dialog > div button {
+  padding: 9px 12px;
+  border: 1px solid var(--app-border, rgba(255, 255, 255, 0.12));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--app-text, #f8fafc);
+  cursor: pointer;
+}
+
+.sidebar-logout-dialog > div button:last-child {
+  border-color: #dc2626;
+  background: #dc2626;
+  color: #fff;
 }
 
 /* ========================================================

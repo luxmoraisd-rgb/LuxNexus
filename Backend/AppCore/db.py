@@ -28,6 +28,10 @@ def get_database():
     database.projects.create_index(
         [("created_by", ASCENDING), ("start_date", ASCENDING), ("name", ASCENDING)]
     )
+    database.notifications.create_index(
+        [("user_id", ASCENDING), ("deleted", ASCENDING), ("deleted_at", ASCENDING)],
+        name="inbox_trash_expiry",
+    )
     database.allocations.create_index(
         [
             ("project", ASCENDING),
@@ -49,6 +53,24 @@ def get_database():
         sparse=True,
     )
     database.team_invitations.create_index("expires_at", expireAfterSeconds=0)
+    database.access_requests.create_index(
+        [
+            ("requester_id", ASCENDING),
+            ("request_type", ASCENDING),
+            ("project_id", ASCENDING),
+        ],
+        unique=True,
+        partialFilterExpression={"status": "pending"},
+        name="one_pending_request_per_scope",
+    )
+    database.access_requests.create_index(
+        [("status", ASCENDING), ("requested_at", -1)],
+        name="access_request_review_queue",
+    )
+    database.access_requests.create_index(
+        [("requester_id", ASCENDING), ("requested_at", -1)],
+        name="access_request_requester_history",
+    )
     database.board_assets.create_index([("created_at", -1)])
     database.chat_messages.create_index(
         [("conversation_id", ASCENDING), ("created_at", ASCENDING)]
@@ -59,6 +81,23 @@ def get_database():
             ("sender_id", ASCENDING),
             ("read_by", ASCENDING),
         ]
+    )
+    database.private_chat_messages.create_index(
+        [("conversation_id", ASCENDING), ("created_at", ASCENDING)]
+    )
+    database.private_chat_messages.create_index(
+        [
+            ("conversation_id", ASCENDING),
+            ("sender_id", ASCENDING),
+            ("read_by", ASCENDING),
+        ]
+    )
+    database.private_chat_messages.create_index(
+        [("attachments.id", ASCENDING)],
+        sparse=True,
+    )
+    database.private_chat_conversations.create_index(
+        [("type", ASCENDING), ("participants", ASCENDING)]
     )
 
     return database

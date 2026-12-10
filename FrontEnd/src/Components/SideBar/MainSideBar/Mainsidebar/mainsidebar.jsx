@@ -1,9 +1,12 @@
 import {
   Briefcase,
+  LogOut,
   Target,
   BookOpen,
   Users,
+  X,
 } from "lucide-react";
+import { useState } from "react";
 
 import "./mainsidebar.css";
 
@@ -11,7 +14,9 @@ import "./mainsidebar.css";
 const MainSidebar = ({
   activeItem,
   setActiveItem,
+  onLogout,
 }) => {
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
   const allMenuItems = [
     {
@@ -140,7 +145,40 @@ const MainSidebar = ({
         </div>
       </div>
 
-      <div className="sidebar-bottom" />
+      <div className="sidebar-bottom">
+        <button
+          type="button"
+          className="sidebar-logout"
+          onClick={() => setConfirmLogout(true)}
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut size={18} aria-hidden="true" />
+          <span>Sign out</span>
+        </button>
+      </div>
+
+      {confirmLogout && (
+        <div className="sidebar-logout-backdrop" onClick={() => setConfirmLogout(false)}>
+          <section
+            className="sidebar-logout-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="sidebar-logout-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button type="button" onClick={() => setConfirmLogout(false)} aria-label="Close sign-out confirmation">
+              <X size={17} />
+            </button>
+            <h2 id="sidebar-logout-title">Sign out of Nexus?</h2>
+            <p>You will need to sign in again to continue.</p>
+            <div>
+              <button type="button" onClick={() => setConfirmLogout(false)}>Cancel</button>
+              <button type="button" onClick={onLogout}>Sign out</button>
+            </div>
+          </section>
+        </div>
+      )}
     </aside>
   );
 };

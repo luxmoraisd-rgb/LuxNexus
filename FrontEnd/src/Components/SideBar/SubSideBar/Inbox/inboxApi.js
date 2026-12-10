@@ -134,12 +134,8 @@ export const inboxApi = {
    * DELETE /api/inbox/:id/
    */
   delete: async (id) => {
-    try {
-      const response = await inboxClient.delete(`/inbox/${id}/`);
-      return response.data;
-    } catch {
-      return { id, deleted: true };
-    }
+    const response = await inboxClient.delete(`/inbox/${id}/`);
+    return response.data;
   },
 
   /**
@@ -147,12 +143,8 @@ export const inboxApi = {
    * PATCH /api/inbox/:id/restore/
    */
   restore: async (id) => {
-    try {
-      const response = await inboxClient.patch(`/inbox/${id}/restore/`);
-      return response.data;
-    } catch {
-      return { id, deleted: false };
-    }
+    const response = await inboxClient.patch(`/inbox/${id}/restore/`);
+    return response.data;
   },
 
   /**
@@ -160,12 +152,8 @@ export const inboxApi = {
    * DELETE /api/inbox/:id/?permanent=true
    */
   permanentDelete: async (id) => {
-    try {
-      const response = await inboxClient.delete(`/inbox/${id}/?permanent=true`);
-      return response.data;
-    } catch {
-      return { id, permanentDeleted: true };
-    }
+    const response = await inboxClient.delete(`/inbox/${id}/?permanent=true`);
+    return response.data;
   },
 
   /**
@@ -173,15 +161,11 @@ export const inboxApi = {
    * POST /api/inbox/bulk/ { action: "empty_trash" }
    */
   emptyTrash: async (ids = []) => {
-    try {
-      const response = await inboxClient.post("/inbox/bulk/", {
-        action: "empty_trash",
-        ids: ids && ids.length > 0 ? ids : undefined,
-      });
-      return response.data;
-    } catch {
-      return { success: true };
-    }
+    const response = await inboxClient.post("/inbox/bulk/", {
+      action: "empty_trash",
+      ids: ids && ids.length > 0 ? ids : undefined,
+    });
+    return response.data;
   },
 
   /**
@@ -189,12 +173,8 @@ export const inboxApi = {
    * POST /api/inbox/bulk/
    */
   bulkAction: async (action, ids) => {
-    try {
-      const response = await inboxClient.post("/inbox/bulk/", { action, ids });
-      return response.data;
-    } catch {
-      return { action, ids, success: true };
-    }
+    const response = await inboxClient.post("/inbox/bulk/", { action, ids });
+    return response.data;
   },
 
   /**
@@ -240,36 +220,6 @@ export const inboxApi = {
     return response.data;
   },
 
-  /**
-   * Fetch notification preferences from the database
-   * GET /api/inbox/settings/
-   */
-  getSettings: async () => {
-    try {
-      const response = await inboxClient.get("/inbox/settings/");
-      return response.data;
-    } catch {
-      return {
-        email: true,
-        push: true,
-        sound: false,
-        desktop: true,
-      };
-    }
-  },
-
-  /**
-   * Save notification preferences to the database
-   * PUT /api/inbox/settings/
-   */
-  updateSettings: async (settings) => {
-    try {
-      const response = await inboxClient.put("/inbox/settings/", settings);
-      return response.data;
-    } catch {
-      return settings;
-    }
-  },
 };
 
 export default inboxApi;

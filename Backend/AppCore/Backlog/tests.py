@@ -4,7 +4,7 @@ Tests all endpoints from Sections 01 through 05.
 """
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from django.test import TestCase, override_settings
@@ -99,7 +99,7 @@ class AgileBoardAPITests(TestCase):
     # 01 SPRINT MANAGEMENT & CREATION TESTS
     # --------------------------------------------------------------------------
     def test_fetch_sprints_for_board(self):
-        response = self.client.get(f'/api/boards/{self.board.id}/sprints')
+        response = self.client.get(f'/api/backlog/boards/{self.board.id}/sprints')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 2)
         self.assertEqual(response.data[0]['name'], "Sprint 1")
@@ -266,11 +266,13 @@ class AgileBoardAPITests(TestCase):
         )
         projects = [
             {"_id": ObjectId(member_project_id), "name": "Member project", "members": ["member@example.com"]},
-            {"_id": ObjectId(lead_project_id), "name": "Lead project", "lead": "Taylor Lead"},
+            {"_id": ObjectId(lead_project_id), "name": "Lead project", "lead": "taylor@example.com"},
             {"_id": ObjectId(other_project_id), "name": "Restricted project", "lead": "someone-else@example.com"},
         ]
         database = type("DatabaseStub", (), {"projects": type(
             "ProjectsStub", (), {"find": lambda _self, _query: projects}
+        )(), "access_requests": type(
+            "AccessRequestsStub", (), {"find": lambda _self, *_args, **_kwargs: []}
         )()})()
 
         with (
@@ -363,7 +365,7 @@ class AgileBoardAPITests(TestCase):
                 detail_response = self.client.get(
                     f"/api/all-sprints/tasks/{other_task.id}/"
                 )
-                self.assertEqual(detail_response.status_code, status.HTTP_403_FORBIDDEN)
+                self.assertEqual(detail_response.status_code, status.HTTP_404_NOT_FOUND)
                 if expected_project_id == lead_project_id:
                     member_task_response = self.client.get(
                         f"/api/backlog/tasks/{sprint_assigned_task.id}/"
@@ -461,15 +463,8 @@ class AgileBoardAPITests(TestCase):
         project_doc = {"_id": ObjectId(project_id), "name": "Project"}
         collection = get_projects_collection.return_value
         collection.find_one.return_value = project_doc
-        collection.delete_one.return_value.deleted_count = 1
+        collection.update_one.return_value.matched_count = 1
         database = get_database.return_value
-        asset_id = ObjectId()
-        gridfs_id = ObjectId()
-        database.board_assets.find.return_value = [
-            {"_id": asset_id, "kind": "archive", "gridfs_id": gridfs_id}
-        ]
-        gridfs_bucket.return_value.delete.return_value = None
-
         self.client.force_authenticate(user=self.user_franklin)
         denied_response = self.client.delete(f"/api/projects/{project_id}/")
         self.assertEqual(denied_response.status_code, status.HTTP_403_FORBIDDEN)
@@ -479,46 +474,18 @@ class AgileBoardAPITests(TestCase):
         delete_response = self.client.delete(f"/api/projects/{project_id}/")
 
         self.assertEqual(delete_response.status_code, status.HTTP_204_NO_CONTENT)
-        self.assertFalse(Task.objects.filter(pk=project_task.id).exists())
-        self.assertFalse(Sprint.objects.filter(pk=project_sprint.id).exists())
-        self.assertFalse(ActiveTask.objects.filter(pk=active_task.id).exists())
-        self.assertFalse(ActiveSprint.objects.filter(pk=active_sprint.id).exists())
+        self.assertTrue(Task.objects.filter(pk=project_task.id).exists())
+        self.assertTrue(Sprint.objects.filter(pk=project_sprint.id).exists())
+        self.assertTrue(ActiveTask.objects.filter(pk=active_task.id).exists())
+        self.assertTrue(ActiveSprint.objects.filter(pk=active_sprint.id).exists())
         self.assertTrue(Task.objects.filter(pk=other_task.id).exists())
-        database.backlog_task_comments.delete_many.assert_called_once_with(
-            {"task_id": {"$in": [str(project_task.id)]}}
-        )
-        database.board_assets.delete_many.assert_called_once_with(
-            {"task_id": {"$in": [str(project_task.id)]}}
-        )
-        database.goals.delete_many.assert_called_once()
-        goal_cleanup_query = database.goals.delete_many.call_args.args[0]
-        self.assertTrue(goal_cleanup_query["auto_goal"])
-        self.assertIn(
-            {
-                "source_type": "project",
-                "source_id": {"$in": [project_id]},
-            },
-            goal_cleanup_query["$or"],
-        )
-        self.assertIn(
-            {
-                "source_type": "sprint",
-                "source_id": {
-                    "$in": [str(project_sprint.id), str(active_sprint.id)],
-                },
-            },
-            goal_cleanup_query["$or"],
-        )
-        self.assertIn(
-            {
-                "source_type": "task",
-                "source_id": {
-                    "$in": [str(project_task.id), str(active_task.id)],
-                },
-            },
-            goal_cleanup_query["$or"],
-        )
-        gridfs_bucket.return_value.delete.assert_called_once_with(gridfs_id)
+        collection.update_one.assert_called_once()
+        update = collection.update_one.call_args.args[1]
+        self.assertIsInstance(update["$set"]["deleted_at"], datetime)
+        database.backlog_task_comments.delete_many.assert_not_called()
+        database.board_assets.delete_many.assert_not_called()
+        database.goals.delete_many.assert_not_called()
+        gridfs_bucket.return_value.delete.assert_not_called()
 
     def test_member_cannot_create_tasks_or_sprints_or_complete_sprints(self):
         member = User.objects.create_user(
@@ -756,7 +723,92 @@ class AgileBoardAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response["Content-Type"], "application/zip")
         self.assertIn("ready-to-start-files.zip", response["Content-Disposition"])
-        self.assertEqual(b"".join(response.streaming_content), b"zip contents")
+
+    @patch("AppCore.Backlog.views.views.get_database")
+    @patch("AppCore.project_access.get_database")
+    def test_view_only_project_grant_does_not_allow_team_lead_writes(
+        self, access_database, backlog_database
+    ):
+        project_id = str(ObjectId())
+        project = {
+            "_id": ObjectId(project_id),
+            "name": "View-only project",
+            "lead": "another-lead@example.com",
+        }
+        database = Mock()
+        database.projects.find.return_value = [project]
+        database.projects.find_one.return_value = project
+        database.access_requests.find.return_value = [
+            {"project_id": project_id}
+        ]
+        access_database.return_value = database
+        backlog_database.return_value = database
+
+        team_lead = MongoUser(
+            id=ObjectId(),
+            username="view_lead",
+            email="view-lead@example.com",
+            first_name="View",
+            last_name="Lead",
+            role="team_lead",
+        )
+        self.client.force_authenticate(user=team_lead)
+
+        response = self.client.post(
+            "/api/backlog/tasks/",
+            {
+                "title": "Must remain read-only",
+                "project_id": project_id,
+                "board_id": str(self.board.id),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(Task.objects.filter(title="Must remain read-only").exists())
+
+    @patch("AppCore.Backlog.views.views.notify_project_activity")
+    @patch("AppCore.Backlog.views.views.get_database")
+    @patch("AppCore.project_access.get_database")
+    def test_assigned_team_lead_can_create_task_in_led_project(
+        self, access_database, backlog_database, notify_activity
+    ):
+        project_id = str(ObjectId())
+        project = {
+            "_id": ObjectId(project_id),
+            "name": "Led project",
+            "lead": "taylor@example.com",
+        }
+        database = Mock()
+        database.projects.find.return_value = [project]
+        database.projects.find_one.return_value = project
+        database.access_requests.find.return_value = []
+        access_database.return_value = database
+        backlog_database.return_value = database
+
+        team_lead = MongoUser(
+            id=ObjectId(),
+            username="taylor",
+            email="taylor@example.com",
+            first_name="Taylor",
+            last_name="Lead",
+            role="team_lead",
+        )
+        self.client.force_authenticate(user=team_lead)
+
+        response = self.client.post(
+            "/api/backlog/tasks/",
+            {
+                "title": "Managed project task",
+                "project_id": project_id,
+                "board_id": str(self.board.id),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["project_id"], project_id)
+        notify_activity.assert_called_once()
 
     @patch("AppCore.Backlog.views.views.GridFSBucket")
     @patch("AppCore.Backlog.views.views.get_database")
@@ -808,45 +860,45 @@ class AgileBoardAPITests(TestCase):
             "board_id": str(self.board.id),
             "duration_text": "Oct 15 - Oct 29 (2 weeks)"
         }
-        response = self.client.post('/api/sprints', payload, format='json')
+        response = self.client.post('/api/backlog/sprints', payload, format='json')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data['name'], "Sprint 3")
         self.assertEqual(response.data['status'], "future")
 
     def test_fetch_last_sprint_metadata(self):
-        response = self.client.get('/api/sprints/last-created')
+        response = self.client.get('/api/backlog/sprints/last-created')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn("suggested_next_name", response.data)
 
     def test_update_sprint_dates(self):
         payload = {"duration_text": "5 Oct - 19 Oct"}
-        response = self.client.put(f'/api/sprints/{self.sprint_1.id}/dates', payload, format='json')
+        response = self.client.put(f'/api/backlog/sprints/{self.sprint_1.id}/dates', payload, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.sprint_1.refresh_from_db()
         self.assertEqual(self.sprint_1.duration_text, "5 Oct - 19 Oct")
 
     def test_update_sprint_goals(self):
         payload = {"goals": "Deliver MVP authentication and backlog UI"}
-        response = self.client.put(f'/api/sprints/{self.sprint_1.id}/goals', payload, format='json')
+        response = self.client.put(f'/api/backlog/sprints/{self.sprint_1.id}/goals', payload, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.sprint_1.refresh_from_db()
         self.assertEqual(self.sprint_1.goals, payload['goals'])
 
     def test_start_sprint(self):
-        response = self.client.post(f'/api/sprints/{self.sprint_1.id}/start')
+        response = self.client.post(f'/api/backlog/sprints/{self.sprint_1.id}/start')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.sprint_1.refresh_from_db()
         self.assertEqual(self.sprint_1.status, "active")
 
     def test_fetch_and_update_sprint_capacity(self):
         # Fetch capacity (Sprint 1 has 5 tasks with 3 SP each = 15 SP)
-        get_res = self.client.get(f'/api/sprints/{self.sprint_1.id}/capacity')
+        get_res = self.client.get(f'/api/backlog/sprints/{self.sprint_1.id}/capacity')
         self.assertEqual(get_res.status_code, status.HTTP_200_OK)
         self.assertEqual(get_res.data['total_sp'], 15)
         self.assertEqual(get_res.data['capacity_label'], "15 SP sum")
 
         # Update capacity limit
-        put_res = self.client.put(f'/api/sprints/{self.sprint_1.id}/capacity', {"capacity_limit": 25}, format='json')
+        put_res = self.client.put(f'/api/backlog/sprints/{self.sprint_1.id}/capacity', {"capacity_limit": 25}, format='json')
         self.assertEqual(put_res.status_code, status.HTTP_200_OK)
         self.sprint_1.refresh_from_db()
         self.assertEqual(self.sprint_1.capacity_limit, 25)
@@ -855,13 +907,13 @@ class AgileBoardAPITests(TestCase):
     # 02 BOARD FILTERING & SEARCH TESTS
     # --------------------------------------------------------------------------
     def test_board_search(self):
-        response = self.client.get(f'/api/boards/{self.board.id}/search?q=signin')
+        response = self.client.get(f'/api/backlog/boards/{self.board.id}/search?q=signin')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['total_matches'], 1)
         self.assertEqual(response.data['tasks'][0]['task_key'], "LUX-006")
 
     def test_board_filters_metadata(self):
-        response = self.client.get(f'/api/boards/{self.board.id}/filters')
+        response = self.client.get(f'/api/backlog/boards/{self.board.id}/filters')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn("statuses", response.data)
         self.assertIn("types", response.data)
@@ -869,19 +921,19 @@ class AgileBoardAPITests(TestCase):
 
     def test_apply_and_clear_quick_filters(self):
         payload = {"status": ["Ready to start"], "task_type": ["Feature"]}
-        res = self.client.post(f'/api/views/{self.view_backlog.id}/filters', payload, format='json')
+        res = self.client.post(f'/api/backlog/views/{self.view_backlog.id}/filters', payload, format='json')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.view_backlog.refresh_from_db()
         self.assertEqual(self.view_backlog.filters, payload)
 
-        del_res = self.client.delete(f'/api/views/{self.view_backlog.id}/filters')
+        del_res = self.client.delete(f'/api/backlog/views/{self.view_backlog.id}/filters')
         self.assertEqual(del_res.status_code, status.HTTP_200_OK)
         self.view_backlog.refresh_from_db()
         self.assertEqual(self.view_backlog.filters, {})
 
     def test_filter_board_by_person(self):
         payload = {"user_id": str(self.user_s.id)}
-        res = self.client.put(f'/api/views/{self.view_backlog.id}/filters/person', payload, format='json')
+        res = self.client.put(f'/api/backlog/views/{self.view_backlog.id}/filters/person', payload, format='json')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.view_backlog.refresh_from_db()
         self.assertEqual(self.view_backlog.filters.get('owner_id'), str(self.user_s.id))
@@ -893,13 +945,33 @@ class AgileBoardAPITests(TestCase):
             "filters": {"task_type": ["Bug"]},
             "view_type": "custom"
         }
-        res = self.client.post('/api/views/save', payload, format='json')
+        res = self.client.post('/api/backlog/views/save', payload, format='json')
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         self.assertTrue(res.data['is_custom'])
         self.assertEqual(res.data['name'], "My Custom Bugs View")
 
-    def test_fetch_users(self):
-        res = self.client.get('/api/users')
+    @patch("AppCore.task_assignees.get_database")
+    def test_fetch_users(self, get_database):
+        users = [
+            {
+                "_id": self.user_s.id,
+                "username": self.user_s.username,
+                "email": self.user_s.email,
+                "first_name": self.user_s.first_name,
+                "last_name": self.user_s.last_name,
+                "is_active": True,
+            },
+            {
+                "_id": self.user_franklin.id,
+                "username": self.user_franklin.username,
+                "email": self.user_franklin.email,
+                "first_name": self.user_franklin.first_name,
+                "last_name": self.user_franklin.last_name,
+                "is_active": True,
+            },
+        ]
+        get_database.return_value.users.find.return_value.sort.return_value = users
+        res = self.client.get('/api/backlog/users')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertGreaterEqual(len(res.data), 2)
 
@@ -907,23 +979,23 @@ class AgileBoardAPITests(TestCase):
     # 03 SORTING CONFIGURATION TESTS
     # --------------------------------------------------------------------------
     def test_fetch_sort_options(self):
-        res = self.client.get(f'/api/boards/{self.board.id}/sort-options')
+        res = self.client.get(f'/api/backlog/boards/{self.board.id}/sort-options')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertTrue(len(res.data['sort_options']) > 0)
 
     def test_view_sort_operations(self):
         # Update primary sort
-        put_res = self.client.put(f'/api/views/{self.view_backlog.id}/sort', {"columnId": "task_key", "direction": "Ascending"}, format='json')
+        put_res = self.client.put(f'/api/backlog/views/{self.view_backlog.id}/sort', {"columnId": "task_key", "direction": "Ascending"}, format='json')
         self.assertEqual(put_res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(put_res.data['sorting']), 1)
 
         # Add secondary sort
-        post_res = self.client.post(f'/api/views/{self.view_backlog.id}/sort', {"columnId": "estimated_sp", "direction": "Descending"}, format='json')
+        post_res = self.client.post(f'/api/backlog/views/{self.view_backlog.id}/sort', {"columnId": "estimated_sp", "direction": "Descending"}, format='json')
         self.assertEqual(post_res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(post_res.data['sorting']), 2)
 
         # Clear sorting
-        del_res = self.client.delete(f'/api/views/{self.view_backlog.id}/sort')
+        del_res = self.client.delete(f'/api/backlog/views/{self.view_backlog.id}/sort')
         self.assertEqual(del_res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(del_res.data['sorting']), 0)
 
@@ -931,31 +1003,31 @@ class AgileBoardAPITests(TestCase):
     # 04 BOARD VIEW & COLUMN OPTIONS TESTS
     # --------------------------------------------------------------------------
     def test_fetch_board_views(self):
-        res = self.client.get(f'/api/boards/{self.board.id}/views')
+        res = self.client.get(f'/api/backlog/boards/{self.board.id}/views')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(res.data), 3)
 
     def test_hide_columns(self):
         payload = {"hidden_columns": [str(self.col_epic.id)]}
-        res = self.client.put(f'/api/views/{self.view_backlog.id}/hide-columns', payload, format='json')
+        res = self.client.put(f'/api/backlog/views/{self.view_backlog.id}/hide-columns', payload, format='json')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.view_backlog.refresh_from_db()
         self.assertEqual(self.view_backlog.hidden_columns, [str(self.col_epic.id)])
 
     def test_apply_grouping(self):
-        res = self.client.put(f'/api/views/{self.view_backlog.id}/group', {"columnId": "status"}, format='json')
+        res = self.client.put(f'/api/backlog/views/{self.view_backlog.id}/group', {"columnId": "status"}, format='json')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.view_backlog.refresh_from_db()
         self.assertEqual(self.view_backlog.grouping.get('columnId'), "status")
 
     def test_board_options(self):
         # Fetch options
-        get_res = self.client.get(f'/api/views/{self.view_backlog.id}/options')
+        get_res = self.client.get(f'/api/backlog/views/{self.view_backlog.id}/options')
         self.assertEqual(get_res.status_code, status.HTTP_200_OK)
         self.assertTrue(get_res.data.get('pin_columns'))
 
         # Update options
-        put_res = self.client.put(f'/api/views/{self.view_backlog.id}/options', {"item_height": "compact"}, format='json')
+        put_res = self.client.put(f'/api/backlog/views/{self.view_backlog.id}/options', {"item_height": "compact"}, format='json')
         self.assertEqual(put_res.status_code, status.HTTP_200_OK)
         self.assertEqual(put_res.data['options']['item_height'], "compact")
 
@@ -971,52 +1043,52 @@ class AgileBoardAPITests(TestCase):
             "task_type": "Quality",
             "estimated_sp": 2
         }
-        res = self.client.post('/api/tasks', payload, format='json')
+        res = self.client.post('/api/backlog/tasks', payload, format='json')
         self.assertEqual(res.status_code, status.HTTP_201_CREATED)
         task_id = res.data['id']
 
         # Update task
-        update_res = self.client.put(f'/api/tasks/{task_id}', {"status": "In Progress"}, format='json')
+        update_res = self.client.put(f'/api/backlog/tasks/{task_id}', {"status": "In Progress"}, format='json')
         self.assertEqual(update_res.status_code, status.HTTP_200_OK)
         self.assertEqual(update_res.data['status'], "In Progress")
 
         # Delete task
-        del_res = self.client.delete(f'/api/tasks/{task_id}')
+        del_res = self.client.delete(f'/api/backlog/tasks/{task_id}')
         self.assertEqual(del_res.status_code, status.HTTP_204_NO_CONTENT)
 
     def test_column_operations(self):
         # Rename column
-        res_rename = self.client.put(f'/api/columns/{self.col_epic.id}', {"name": "Epic / Category"}, format='json')
+        res_rename = self.client.put(f'/api/backlog/columns/{self.col_epic.id}', {"name": "Epic / Category"}, format='json')
         self.assertEqual(res_rename.status_code, status.HTTP_200_OK)
         self.assertEqual(res_rename.data['name'], "Epic / Category")
 
         # Duplicate column
-        res_dup = self.client.post(f'/api/columns/{self.col_epic.id}/duplicate')
+        res_dup = self.client.post(f'/api/backlog/columns/{self.col_epic.id}/duplicate')
         self.assertEqual(res_dup.status_code, status.HTTP_201_CREATED)
         dup_id = res_dup.data['id']
 
         # Change column type
-        res_type = self.client.put(f'/api/columns/{dup_id}/type', {"column_type": "dropdown"}, format='json')
+        res_type = self.client.put(f'/api/backlog/columns/{dup_id}/type', {"column_type": "dropdown"}, format='json')
         self.assertEqual(res_type.status_code, status.HTTP_200_OK)
         self.assertEqual(res_type.data['column_type'], "dropdown")
 
         # Get extensions
-        res_ext = self.client.get(f'/api/columns/{dup_id}/extensions')
+        res_ext = self.client.get(f'/api/backlog/columns/{dup_id}/extensions')
         self.assertEqual(res_ext.status_code, status.HTTP_200_OK)
 
         # Update settings
-        res_set = self.client.put(f'/api/columns/{dup_id}/settings', {"width": 220}, format='json')
+        res_set = self.client.put(f'/api/backlog/columns/{dup_id}/settings', {"width": 220}, format='json')
         self.assertEqual(res_set.status_code, status.HTTP_200_OK)
 
         # Remove column
-        res_del = self.client.delete(f'/api/columns/{dup_id}')
+        res_del = self.client.delete(f'/api/backlog/columns/{dup_id}')
         self.assertEqual(res_del.status_code, status.HTTP_204_NO_CONTENT)
 
     # --------------------------------------------------------------------------
     # MONGODB HEALTH CHECK & SYNC TESTS
     # --------------------------------------------------------------------------
     def test_mongodb_check_endpoint(self):
-        res = self.client.get('/api/mongodb/check')
+        res = self.client.get('/api/backlog/mongodb/check')
         self.assertIn(res.status_code, [status.HTTP_200_OK, status.HTTP_503_SERVICE_UNAVAILABLE])
         self.assertIn("status", res.data)
         if res.status_code == status.HTTP_200_OK:
@@ -1024,7 +1096,7 @@ class AgileBoardAPITests(TestCase):
             self.assertEqual(res.data.get("database"), settings.MONGODB_DATABASE)
 
     def test_mongodb_sync_endpoint(self):
-        res = self.client.post('/api/mongodb/sync')
+        res = self.client.post('/api/backlog/mongodb/sync')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
         self.assertEqual(res.data.get("status"), "synced")
         self.assertGreaterEqual(res.data.get("tasks_synced"), 5)

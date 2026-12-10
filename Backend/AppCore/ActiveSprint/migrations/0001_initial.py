@@ -3,6 +3,7 @@
 import django.db.models.deletion
 from django.conf import settings
 from django.db import migrations, models
+import django_mongodb_backend.fields
 
 
 class Migration(migrations.Migration):
@@ -17,7 +18,7 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name='Board',
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('id', django_mongodb_backend.fields.ObjectIdAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('name', models.CharField(default='Tasks', max_length=255)),
                 ('key', models.CharField(default='LUX', help_text='Issue prefix key, e.g., LUX', max_length=20)),
                 ('description', models.TextField(blank=True, default='')),
@@ -31,7 +32,7 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name='BoardColumn',
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('id', django_mongodb_backend.fields.ObjectIdAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('name', models.CharField(max_length=255)),
                 ('column_type', models.CharField(choices=[('text', 'Text'), ('number', 'Number'), ('status', 'Status'), ('label', 'Label'), ('user', 'User / Owner'), ('date', 'Date'), ('dropdown', 'Dropdown')], default='text', max_length=50)),
                 ('order', models.IntegerField(default=0)),
@@ -40,7 +41,7 @@ class Migration(migrations.Migration):
                 ('extensions', models.JSONField(blank=True, default=dict, help_text='Extensions, integrations, automation hooks')),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
-                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='columns', to='appcore.board')),
+                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='columns', to='activesprint.board')),
             ],
             options={
                 'ordering': ['order', 'id'],
@@ -49,7 +50,7 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name='BoardView',
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('id', django_mongodb_backend.fields.ObjectIdAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('name', models.CharField(help_text='e.g. Backlog, Kanban, Active Sprint', max_length=255)),
                 ('view_type', models.CharField(default='backlog', help_text='backlog, kanban, active_sprint, all_sprints, custom', max_length=50)),
                 ('is_custom', models.BooleanField(default=False)),
@@ -61,7 +62,7 @@ class Migration(migrations.Migration):
                 ('options', models.JSONField(blank=True, default=dict)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
-                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='views', to='appcore.board')),
+                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='views', to='activesprint.board')),
             ],
             options={
                 'ordering': ['id'],
@@ -70,7 +71,7 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name='Sprint',
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('id', django_mongodb_backend.fields.ObjectIdAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('name', models.CharField(help_text='e.g. Sprint 1, Sprint 2', max_length=255)),
                 ('status', models.CharField(choices=[('future', 'Future / Ready to start'), ('active', 'Active'), ('completed', 'Completed')], default='future', max_length=20)),
                 ('start_date', models.DateField(blank=True, null=True)),
@@ -81,7 +82,7 @@ class Migration(migrations.Migration):
                 ('order', models.IntegerField(default=0)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
-                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='sprints', to='appcore.board')),
+                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='sprints', to='activesprint.board')),
             ],
             options={
                 'ordering': ['order', 'id'],
@@ -90,7 +91,7 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name='Task',
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('id', django_mongodb_backend.fields.ObjectIdAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('task_key', models.CharField(blank=True, help_text='e.g. LUX-004', max_length=50)),
                 ('title', models.CharField(max_length=500)),
                 ('description', models.TextField(blank=True, default='')),
@@ -102,9 +103,9 @@ class Migration(migrations.Migration):
                 ('order', models.IntegerField(default=0)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
                 ('updated_at', models.DateTimeField(auto_now=True)),
-                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='tasks', to='appcore.board')),
+                ('board', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='tasks', to='activesprint.board')),
                 ('owner', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='assigned_tasks', to=settings.AUTH_USER_MODEL)),
-                ('sprint', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='tasks', to='appcore.sprint')),
+                ('sprint', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='tasks', to='activesprint.sprint')),
             ],
             options={
                 'ordering': ['order', 'id'],

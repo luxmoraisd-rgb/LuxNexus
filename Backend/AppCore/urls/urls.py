@@ -7,6 +7,7 @@ from ..Auth.views import (
     GoogleAuthView,
     ChangePasswordView,
     AcceptInvitationView,
+    AdminTeamInvitationView,
     InvitationPreviewView,
     LogoutView,
     ProfileView,
@@ -32,6 +33,11 @@ urlpatterns = [
         "invitations/",
         TeamInvitationView.as_view(),
         name="team-invitations",
+    ),
+    path(
+        "admin/invitations/",
+        AdminTeamInvitationView.as_view(),
+        name="admin-team-invitations",
     ),
     path(
         "invitations/preview/",

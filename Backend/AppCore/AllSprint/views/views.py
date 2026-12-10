@@ -9,10 +9,18 @@ from django.db.models import Q
 
 from AppCore.Backlog.models.model import Sprint, Task
 from AppCore.Backlog.serializers.serializer import SprintSerializer, TaskSerializer
-from AppCore.Auth.role_permissions import AdminOnlyDeletePermission, RoleModulePermission
+from AppCore.Auth.role_permissions import (
+    get_effective_role,
+    RoleCapabilityPermission,
+    RoleModulePermission,
+)
 from AppCore.project_access import (
     accessible_project_ids,
+    exclude_trashed_project_sprints,
+    exclude_trashed_project_tasks,
     is_project_admin,
+    project_is_trashed,
+    require_project_management_access,
     require_project_access,
     task_project_id,
 )
@@ -29,7 +37,9 @@ class AllSprintsOverviewView(APIView):
     permission_classes = [IsAuthenticated, RoleModulePermission]
 
     def get(self, request):
-        sprints_qs = Sprint.objects.all().prefetch_related('tasks').order_by('order', '-created_at')
+        sprints_qs = exclude_trashed_project_sprints(
+            Sprint.objects.all().prefetch_related('tasks').order_by('order', '-created_at')
+        )
         project_ids = accessible_project_ids(request.user)
         if project_ids is not None:
             sprints_qs = sprints_qs.filter(project_id__in=project_ids)
@@ -59,7 +69,7 @@ class AllSprintsOverviewView(APIView):
 
         all_sprints = list(sprints_qs)
         def sprint_tasks(sprint):
-            tasks = sprint.tasks.all()
+            tasks = exclude_trashed_project_tasks(sprint.tasks.all())
             return (
                 tasks
                 if project_ids is None
@@ -87,7 +97,9 @@ class AllSprintsOverviewView(APIView):
             'total_tasks': sum(sprint_tasks(s).count() for s in all_sprints),
         }
 
-        all_tasks_qs = Task.objects.all().select_related('sprint', 'owner', 'board').order_by('order', '-created_at')
+        all_tasks_qs = exclude_trashed_project_tasks(
+            Task.objects.all().select_related('sprint', 'owner', 'board').order_by('order', '-created_at')
+        )
         if project_ids is not None:
             all_tasks_qs = all_tasks_qs.filter(
                 (
@@ -120,8 +132,15 @@ class SprintViewSet(viewsets.ModelViewSet):
     permission_classes = [
         IsAuthenticated,
         RoleModulePermission,
-        AdminOnlyDeletePermission,
+        RoleCapabilityPermission,
     ]
+    role_capabilities = {
+        "GET": "view_tasks",
+        "POST": "manage_sprints",
+        "PUT": "manage_sprints",
+        "PATCH": "manage_sprints",
+        "DELETE": "manage_sprints",
+    }
     queryset = Sprint.objects.all().prefetch_related('tasks').order_by('order', '-created_at')
     serializer_class = SprintSerializer
     filter_backends = [SearchFilter, OrderingFilter]
@@ -129,7 +148,9 @@ class SprintViewSet(viewsets.ModelViewSet):
     ordering_fields = ['name', 'start_date', 'end_date', 'created_at', 'order']
 
     def get_queryset(self):
-        queryset = Sprint.objects.all().prefetch_related('tasks').order_by('order', '-created_at')
+        queryset = exclude_trashed_project_sprints(
+            Sprint.objects.all().prefetch_related('tasks').order_by('order', '-created_at')
+        )
         requested_project = self.request.query_params.get("project_id")
         if requested_project:
             require_project_access(self.request.user, requested_project)
@@ -149,15 +170,19 @@ class SprintViewSet(viewsets.ModelViewSet):
         return queryset
 
     def get_object(self):
-        obj = get_object_or_404(Sprint.objects.all(), pk=self.kwargs["pk"])
+        obj = get_object_or_404(self.get_queryset(), pk=self.kwargs["pk"])
         require_project_access(self.request.user, obj.project_id)
         self.check_object_permissions(self.request, obj)
         return obj
 
     def perform_create(self, serializer):
         project_id = serializer.validated_data.get("project_id")
+        if project_id and project_is_trashed(project_id):
+            raise PermissionDenied("This project is in Trash.")
         if project_id:
             require_project_access(self.request.user, project_id)
+            if get_effective_role(self.request.user) == "team_lead":
+                require_project_management_access(self.request.user, project_id)
         elif not is_project_admin(self.request.user):
             raise PermissionDenied("A project assignment is required.")
         serializer.save()
@@ -166,11 +191,23 @@ class SprintViewSet(viewsets.ModelViewSet):
         project_id = serializer.validated_data.get(
             "project_id", serializer.instance.project_id
         )
+        if project_id and project_is_trashed(project_id):
+            raise PermissionDenied("This project is in Trash.")
         if project_id:
             require_project_access(self.request.user, project_id)
+            if get_effective_role(self.request.user) == "team_lead":
+                require_project_management_access(self.request.user, project_id)
         elif not is_project_admin(self.request.user):
             raise PermissionDenied("A project assignment is required.")
         serializer.save()
+
+    def perform_destroy(self, instance):
+        require_project_access(self.request.user, instance.project_id)
+        if get_effective_role(self.request.user) == "team_lead":
+            require_project_management_access(
+                self.request.user, instance.project_id
+            )
+        super().perform_destroy(instance)
 
 
 class TaskViewSet(viewsets.ModelViewSet):
@@ -182,7 +219,9 @@ class TaskViewSet(viewsets.ModelViewSet):
     ordering_fields = ['title', 'estimated_sp', 'created_at', 'order']
 
     def get_queryset(self):
-        queryset = Task.objects.all().select_related('sprint', 'owner', 'board').order_by('order', '-created_at')
+        queryset = exclude_trashed_project_tasks(
+            Task.objects.all().select_related('sprint', 'owner', 'board').order_by('order', '-created_at')
+        )
         requested_project = self.request.query_params.get("project_id")
         if requested_project:
             require_project_access(self.request.user, requested_project)
@@ -218,31 +257,58 @@ class TaskViewSet(viewsets.ModelViewSet):
         return queryset
 
     def get_object(self):
-        obj = get_object_or_404(Task.objects.all(), pk=self.kwargs["pk"])
+        obj = get_object_or_404(self.get_queryset(), pk=self.kwargs["pk"])
         require_project_access(self.request.user, task_project_id(obj))
         self.check_object_permissions(self.request, obj)
         return obj
 
     def perform_create(self, serializer):
         project_id = serializer.validated_data.get("project_id")
+        if project_id and project_is_trashed(project_id):
+            raise PermissionDenied("This project is in Trash.")
         if project_id:
             require_project_access(self.request.user, project_id)
+            if get_effective_role(self.request.user) == "team_lead":
+                require_project_management_access(self.request.user, project_id)
         elif not is_project_admin(self.request.user):
             raise PermissionDenied("A project assignment is required.")
         sprint = serializer.validated_data.get("sprint")
         if sprint:
+            if project_is_trashed(sprint.project_id):
+                raise PermissionDenied("This sprint belongs to a trashed project.")
             require_project_access(self.request.user, sprint.project_id)
+            if get_effective_role(self.request.user) == "team_lead":
+                require_project_management_access(
+                    self.request.user, sprint.project_id
+                )
         serializer.save()
 
     def perform_update(self, serializer):
         project_id = serializer.validated_data.get(
             "project_id", task_project_id(serializer.instance)
         )
+        if project_id and project_is_trashed(project_id):
+            raise PermissionDenied("This project is in Trash.")
         if project_id:
             require_project_access(self.request.user, project_id)
+            if get_effective_role(self.request.user) == "team_lead":
+                require_project_management_access(self.request.user, project_id)
         elif not is_project_admin(self.request.user):
             raise PermissionDenied("A project assignment is required.")
         sprint = serializer.validated_data.get("sprint", serializer.instance.sprint)
         if sprint:
+            if project_is_trashed(sprint.project_id):
+                raise PermissionDenied("This sprint belongs to a trashed project.")
             require_project_access(self.request.user, sprint.project_id)
+            if get_effective_role(self.request.user) == "team_lead":
+                require_project_management_access(
+                    self.request.user, sprint.project_id
+                )
         serializer.save()
+
+    def perform_destroy(self, instance):
+        project_id = task_project_id(instance)
+        require_project_access(self.request.user, project_id)
+        if get_effective_role(self.request.user) == "team_lead":
+            require_project_management_access(self.request.user, project_id)
+        instance.soft_delete()

@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ...db import get_database
-from ..role_permissions import ROLE_LABELS
+from ..role_permissions import ROLE_LABELS, is_configured_admin
 from ..serializers import CreateInvitationSerializer, InvitationTokenSerializer
 from ..utils import user_payload
 
@@ -67,17 +67,16 @@ class TeamInvitationView(APIView):
 
         email = serializer.validated_data["email"]
         role = serializer.validated_data["role"]
+        if role != "user":
+            return Response(
+                {"role": ["Admin and Team Lead access must be approved through an access request."]},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         if email == request.user.email.lower():
             return Response(
                 {"email": ["You cannot invite your own account."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if role == "admin" and email not in settings.NEXUS_ADMIN_EMAILS:
-            return Response(
-                {"role": ["Only configured Admin identities can be assigned the Admin role."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         token = secrets.token_urlsafe(32)
         now = datetime.now(timezone.utc)
         invitation = {
@@ -128,6 +127,24 @@ class TeamInvitationView(APIView):
         )
 
 
+class AdminTeamInvitationView(TeamInvitationView):
+    def get(self, request):
+        if not is_configured_admin(request.user):
+            return Response(
+                {"detail": "Only configured Admins can manage Admin access."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return super().get(request)
+
+    def post(self, request):
+        if not is_configured_admin(request.user):
+            return Response(
+                {"detail": "Only configured Admins can manage Admin access."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return super().post(request)
+
+
 class InvitationPreviewView(APIView):
     permission_classes = [AllowAny]
 
@@ -167,12 +184,9 @@ class AcceptInvitationView(APIView):
                 {"detail": "This invitation link is invalid, expired, or already accepted."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if (
-            invitation["role"] == "admin"
-            and invitation["email"].strip().lower() not in settings.NEXUS_ADMIN_EMAILS
-        ):
+        if invitation.get("role", "user") != "user":
             return Response(
-                {"detail": "This invitation is not valid for a configured Admin identity."},
+                {"detail": "Admin and Team Lead access must be approved through an access request."},
                 status=status.HTTP_403_FORBIDDEN,
             )
         if request.user.email.lower() != invitation["email"].lower():
@@ -203,10 +217,6 @@ class AcceptInvitationView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        database.users.update_one(
-            {"_id": request.user.id},
-            {"$set": {"role": accepted["role"], "updated_at": now}},
-        )
         user_document = database.users.find_one({"_id": request.user.id})
         if user_document is None:
             return Response(

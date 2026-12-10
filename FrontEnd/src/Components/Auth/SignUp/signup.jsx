@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import authApi, { API_BASE_URL } from '../authApi';
 import GoogleAuthModal from '../GoogleAuthModal';
 import { validateGoogleAccountInput } from '../googleAuthUtils';
+import { getAppPath } from '../../../appPath.js';
 import './signup.css';
 
 const GoogleIcon = () => (
@@ -467,7 +468,7 @@ const Signup = ({
         if (onSignupSuccess) {
           onSignupSuccess(googleData);
         } else {
-          window.location.assign('/home');
+          window.location.assign(getAppPath('/home'));
         }
       }, 700);
     } catch (err) {
@@ -723,7 +724,7 @@ const Signup = ({
           if (onNavigateToSignin) {
             onNavigateToSignin();
           } else {
-            window.location.href = '/signin';
+            window.location.href = getAppPath('/signin');
           }
         }, 1500);
       }
@@ -786,7 +787,7 @@ const Signup = ({
     if (onNavigateToSignin) {
       onNavigateToSignin();
     } else {
-      window.location.href = '/signin';
+      window.location.href = getAppPath('/signin');
     }
   };
 
