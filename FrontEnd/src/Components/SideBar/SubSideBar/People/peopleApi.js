@@ -112,6 +112,14 @@ export const peopleApi = {
     return response.data;
   },
 
+  approveInvitation: async (email, team) => {
+    const response = await peopleClient.post(
+      `/people/invitations/${encodeURIComponent(email)}/approve/`,
+      { team }
+    );
+    return response.data;
+  },
+
   getStats: async () => {
     try {
       const response = await peopleClient.get("/people/stats/");

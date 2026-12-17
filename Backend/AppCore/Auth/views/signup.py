@@ -87,6 +87,13 @@ class SignupView(APIView):
             "created_at": now,
             "updated_at": now,
         }
+        if invitation and invitation.get("lead_approved_at") and invitation.get("team"):
+            team = str(invitation["team"]).strip()
+            user_document["profile"] = {
+                "team": team,
+                "teams": [team],
+                "department": str(invitation.get("department") or "").strip(),
+            }
         if invitation:
             invitation = database.team_invitations.find_one_and_update(
                 {

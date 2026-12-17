@@ -35,6 +35,11 @@ import {
   ListTodo,
 } from "lucide-react";
 import peopleApi from "./peopleApi";
+import {
+  addProjectMember,
+  fetchProjectMembers,
+  removeProjectMember,
+} from "../Projects/projectsApi";
 import { openPrivateChat } from "../../../PrivateChat/chatEvents";
 import chatApi from "../../../PrivateChat/chatApi";
 import TeamChatDirectory from "../../../PrivateChat/TeamChatDirectory";
@@ -103,6 +108,31 @@ const getInvitationExpiryLabel = (expiresAt, currentDate) => {
   );
   const daysLeft = Math.max(0, Math.round((expirationDay - today) / 86400000) - 1);
   return daysLeft > 0 ? `${daysLeft} days left` : "Expiring soon";
+};
+
+const getIdentityValue = (identity) => {
+  if (!identity || typeof identity !== "object") return identity || "";
+  return (
+    identity.id ||
+    identity._id ||
+    identity.email ||
+    identity.username ||
+    identity.name ||
+    ""
+  );
+};
+
+const getMembershipError = (error, fallback) => {
+  const data = error.response?.data;
+  if (typeof data?.detail === "string") return data.detail;
+  if (typeof data?.error === "string") return data.error;
+  if (data && typeof data === "object") {
+    const firstError = Object.values(data)
+      .flat()
+      .find((value) => typeof value === "string");
+    if (firstError) return firstError;
+  }
+  return fallback;
 };
 
 const ScrollableSelect = ({ ariaLabel, options, value, onChange }) => {
@@ -221,6 +251,15 @@ export const PeoplePage = ({
   const [members, setMembers] = useState([]);
   const [teams, setTeams] = useState([]);
   const [invitations, setInvitations] = useState([]);
+  const [teamManagement, setTeamManagement] = useState({
+    teamId: "",
+    members: [],
+    availableMembers: [],
+    selectedMemberId: "",
+    isLoading: false,
+    isSaving: false,
+    error: "",
+  });
   const [stats, setStats] = useState({
     totalMembers: 0,
     activeNow: 0,
@@ -281,6 +320,25 @@ export const PeoplePage = ({
   const effectiveRole =
     rolePermissions?.current_role || currentUser?.role || "user";
   const isAdmin = effectiveRole === "admin";
+  const isTeamLead = effectiveRole === "team_lead";
+  const leadTeams = useMemo(() => {
+    if (!isTeamLead) return [];
+    const currentUserId = String(currentUser?.id ?? currentUser?._id ?? "");
+    const identities = [
+      currentUserId,
+      currentUser?.email,
+      currentUser?.username,
+      currentUser?.name,
+    ]
+      .filter(Boolean)
+      .map((identity) => String(identity).trim().toLowerCase());
+    return teams.filter((team) => {
+      const leadIdentity = String(getIdentityValue(team.lead)).trim().toLowerCase();
+      return identities.includes(leadIdentity);
+    });
+  }, [teams, currentUser, isTeamLead]);
+  const [invitationTeamSelections, setInvitationTeamSelections] = useState({});
+  const [approvingInvitationEmail, setApprovingInvitationEmail] = useState("");
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -306,6 +364,135 @@ export const PeoplePage = ({
     } finally {
       if (!silent) setIsLoading(false);
       setIsRefreshing(false);
+    }
+  };
+
+  const handleManageTeamMembers = async (team) => {
+    if (teamManagement.teamId === team.id) {
+      setTeamManagement({
+        teamId: "",
+        members: [],
+        availableMembers: [],
+        selectedMemberId: "",
+        isLoading: false,
+        isSaving: false,
+        error: "",
+      });
+      return;
+    }
+
+    setTeamManagement({
+      teamId: team.id,
+      members: [],
+      availableMembers: [],
+      selectedMemberId: "",
+      isLoading: true,
+      isSaving: false,
+      error: "",
+    });
+    try {
+      const result = await fetchProjectMembers(team.id);
+      setTeamManagement((current) =>
+        current.teamId === team.id
+          ? {
+              ...current,
+              members: result.members || [],
+              availableMembers: result.available_members || [],
+              isLoading: false,
+            }
+          : current
+      );
+    } catch (error) {
+      setTeamManagement((current) =>
+        current.teamId === team.id
+          ? {
+              ...current,
+              isLoading: false,
+              error: getMembershipError(
+                error,
+                "Unable to load project members."
+              ),
+            }
+          : current
+      );
+    }
+  };
+
+  const handleAddTeamMember = async (team) => {
+    const memberId = teamManagement.selectedMemberId;
+    if (!memberId) return;
+    setTeamManagement((current) =>
+      current.teamId === team.id
+        ? { ...current, isSaving: true, error: "" }
+        : current
+    );
+    try {
+      await addProjectMember(team.id, memberId);
+      const result = await fetchProjectMembers(team.id);
+      setTeamManagement((current) =>
+        current.teamId === team.id
+          ? {
+              ...current,
+              members: result.members || [],
+              availableMembers: result.available_members || [],
+              selectedMemberId: "",
+              isSaving: false,
+            }
+          : current
+      );
+      await loadData(true);
+      showToast("Employee added to the team.");
+    } catch (error) {
+      setTeamManagement((current) =>
+        current.teamId === team.id
+          ? {
+              ...current,
+              isSaving: false,
+              error: getMembershipError(error, "Unable to add this employee."),
+            }
+          : current
+      );
+    }
+  };
+
+  const handleRemoveTeamMember = async (team, member) => {
+    if (
+      !window.confirm(
+        `Remove ${member.name} from ${team.name}? They will lose access to this project.`
+      )
+    ) {
+      return;
+    }
+    setTeamManagement((current) =>
+      current.teamId === team.id
+        ? { ...current, isSaving: true, error: "" }
+        : current
+    );
+    try {
+      await removeProjectMember(team.id, member.id);
+      const result = await fetchProjectMembers(team.id);
+      setTeamManagement((current) =>
+        current.teamId === team.id
+          ? {
+              ...current,
+              members: result.members || [],
+              availableMembers: result.available_members || [],
+              isSaving: false,
+            }
+          : current
+      );
+      await loadData(true);
+      showToast(`${member.name} was removed from ${team.name}.`);
+    } catch (error) {
+      setTeamManagement((current) =>
+        current.teamId === team.id
+          ? {
+              ...current,
+              isSaving: false,
+              error: getMembershipError(error, "Unable to remove this employee."),
+            }
+          : current
+      );
     }
   };
 
@@ -474,6 +661,37 @@ export const PeoplePage = ({
       }
     } catch {
       showToast("Failed to revoke invitation");
+    }
+  };
+
+  const handleApproveInvite = async (invitation) => {
+    const team =
+      invitationTeamSelections[invitation.email] || invitation.team || "";
+    if (!team || !leadTeams.some((leadTeam) => leadTeam.name === team)) {
+      showToast("Choose a team that you lead before accepting this invitation.");
+      return;
+    }
+
+    setApprovingInvitationEmail(invitation.email);
+    try {
+      const approved = await peopleApi.approveInvitation(invitation.email, team);
+      setInvitations((previous) =>
+        previous.map((item) =>
+          item.email === invitation.email
+            ? { ...item, team: approved.team, leadApproved: true }
+            : item
+        )
+      );
+      showToast(
+        `Invitation assigned to ${approved.team}. The invited employee must still accept their email link.`
+      );
+    } catch (error) {
+      showToast(
+        error.response?.data?.error ||
+          "Unable to accept this invitation for your team."
+      );
+    } finally {
+      setApprovingInvitationEmail("");
     }
   };
 
@@ -1015,6 +1233,11 @@ export const PeoplePage = ({
           <div className="teams-grid">
             {teams.map((team, index) => {
               const ProjectIcon = PROJECT_ICONS[index % PROJECT_ICONS.length];
+              const canManageMembers =
+                isAdmin || leadTeams.some((leadTeam) => leadTeam.id === team.id);
+              const projectLeadIdentity = String(
+                getIdentityValue(team.lead)
+              ).trim().toLowerCase();
               return (
               <article
                 key={team.id}
@@ -1044,7 +1267,14 @@ export const PeoplePage = ({
                 <div className="project-team-stats">
                   <div>
                     <span>Project lead</span>
-                    <strong>{team.lead || "Not assigned"}</strong>
+                    <strong>
+                      {typeof team.lead === "object"
+                        ? team.lead?.name ||
+                          team.lead?.email ||
+                          team.lead?.username ||
+                          "Not assigned"
+                        : team.lead || "Not assigned"}
+                    </strong>
                   </div>
                   <div>
                     <span>Team members</span>
@@ -1074,6 +1304,134 @@ export const PeoplePage = ({
                     <span className="project-team-empty">No members assigned yet</span>
                   )}
                 </div>
+                {canManageMembers && (
+                  <div className="team-member-management">
+                    <button
+                      type="button"
+                      className="team-member-manage-toggle"
+                      onClick={() => handleManageTeamMembers(team)}
+                      aria-expanded={teamManagement.teamId === team.id}
+                    >
+                      <Users size={14} aria-hidden="true" />
+                      {teamManagement.teamId === team.id
+                        ? "Close member manager"
+                        : "Manage members"}
+                    </button>
+                    {teamManagement.teamId === team.id && (
+                      <div className="team-member-manager">
+                        {teamManagement.error && (
+                          <p className="team-member-manager-error" role="alert">
+                            {teamManagement.error}
+                          </p>
+                        )}
+                        {teamManagement.isLoading ? (
+                          <p className="team-member-manager-status">
+                            Loading members…
+                          </p>
+                        ) : (
+                          <>
+                            <div className="team-member-add-row">
+                              <select
+                                aria-label={`Choose an employee to add to ${team.name}`}
+                                value={teamManagement.selectedMemberId}
+                                disabled={
+                                  teamManagement.isSaving ||
+                                  teamManagement.availableMembers.length === 0
+                                }
+                                onChange={(event) =>
+                                  setTeamManagement((current) => ({
+                                    ...current,
+                                    selectedMemberId: event.target.value,
+                                  }))
+                                }
+                              >
+                                <option value="">
+                                  {teamManagement.availableMembers.length
+                                    ? "Choose an employee"
+                                    : "No available employees"}
+                                </option>
+                                {teamManagement.availableMembers.map((member) => (
+                                  <option key={member.id} value={member.id}>
+                                    {member.name}
+                                    {member.employee_id
+                                      ? ` · ${member.employee_id}`
+                                      : ""}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className="team-member-add-button"
+                                disabled={
+                                  teamManagement.isSaving ||
+                                  !teamManagement.selectedMemberId
+                                }
+                                onClick={() => handleAddTeamMember(team)}
+                              >
+                                <UserPlus size={14} aria-hidden="true" />
+                                Add
+                              </button>
+                            </div>
+                            {teamManagement.members.map((member) => {
+                              const memberIdentities = [
+                                member.id,
+                                member.email,
+                                member.employee_id,
+                                member.name,
+                              ]
+                                .filter(Boolean)
+                                .map((identity) =>
+                                  String(identity).trim().toLowerCase()
+                                );
+                              const isProjectLead =
+                                memberIdentities.includes(projectLeadIdentity);
+                              return (
+                                <div
+                                  className="team-member-manage-row"
+                                  key={member.id}
+                                >
+                                  <span>
+                                    <strong>{member.name}</strong>
+                                    <small>
+                                      {member.role === "team_lead"
+                                        ? "Team Lead"
+                                        : member.role === "admin"
+                                          ? "Admin"
+                                          : member.employee_id || "Employee"}
+                                    </small>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="team-member-remove-button"
+                                    aria-label={`Remove ${member.name} from ${team.name}`}
+                                    disabled={
+                                      teamManagement.isSaving || isProjectLead
+                                    }
+                                    title={
+                                      isProjectLead
+                                        ? "Reassign the project lead before removing them."
+                                        : `Remove ${member.name}`
+                                    }
+                                    onClick={() =>
+                                      handleRemoveTeamMember(team, member)
+                                    }
+                                  >
+                                    <Trash2 size={14} aria-hidden="true" />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                            {teamManagement.members.length === 0 && (
+                              <p className="team-member-manager-status">
+                                No employees are assigned to this team.
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </article>
               );
             })}
@@ -1112,19 +1470,70 @@ export const PeoplePage = ({
                         <div>
                           <div className="invite-email">{inv.email}</div>
                           <div className="invite-meta">
-                            Invited as {inv.role} • {inv.department} • {expiresIn || inv.expiresIn}
+                            Invited as {inv.role} • {inv.department}
+                            {inv.team ? ` • Team ${inv.team}` : ""}
+                            {inv.leadApproved ? " • Team lead approved" : ""}
+                            {` • ${expiresIn || inv.expiresIn}`}
                           </div>
                         </div>
                       </div>
 
                       <div className="invite-actions">
-                        <button
-                          type="button"
-                          className="revoke-btn"
-                          onClick={() => handleRevokeInvite(inv.email)}
-                        >
-                          Revoke
-                        </button>
+                        {isTeamLead && (
+                          <>
+                            <select
+                              className="invite-team-select"
+                              aria-label={`Assign ${inv.email} to a team`}
+                              value={
+                                invitationTeamSelections[inv.email] ??
+                                (leadTeams.some((team) => team.name === inv.team)
+                                  ? inv.team
+                                  : "")
+                              }
+                              onChange={(event) =>
+                                setInvitationTeamSelections((previous) => ({
+                                  ...previous,
+                                  [inv.email]: event.target.value,
+                                }))
+                              }
+                              disabled={leadTeams.length === 0 || inv.leadApproved}
+                            >
+                              <option value="">
+                                {leadTeams.length ? "Choose your team" : "No teams led"}
+                              </option>
+                              {leadTeams.map((team) => (
+                                <option key={team.id || team.name} value={team.name}>
+                                  {team.name}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              className="invite-accept-btn"
+                              onClick={() => handleApproveInvite(inv)}
+                              disabled={
+                                inv.leadApproved ||
+                                leadTeams.length === 0 ||
+                                approvingInvitationEmail === inv.email
+                              }
+                            >
+                              {approvingInvitationEmail === inv.email
+                                ? "Accepting…"
+                                : inv.leadApproved
+                                  ? "Approved"
+                                  : "Accept"}
+                            </button>
+                          </>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="revoke-btn"
+                            onClick={() => handleRevokeInvite(inv.email)}
+                          >
+                            Revoke
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

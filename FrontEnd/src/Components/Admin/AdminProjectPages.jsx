@@ -72,6 +72,32 @@ const normalizeIndianPhone = (value) => {
     : digits;
 };
 
+const coordinateLocationPattern =
+  /^\s*Latitude\s+(-?\d+(?:\.\d+)?)\s*,?\s*Longitude\s+(-?\d+(?:\.\d+)?)\s*$/i;
+
+const reverseGeocodeCity = async (latitude, longitude) => {
+  const query = new URLSearchParams({
+    format: "jsonv2",
+    lat: String(latitude),
+    lon: String(longitude),
+  });
+  const response = await fetch(
+    `https://nominatim.openstreetmap.org/reverse?${query.toString()}`,
+  );
+  if (!response.ok) {
+    throw new Error("Location lookup failed.");
+  }
+  const result = await response.json();
+  const address = result.address || {};
+  return (
+    address.city ||
+    address.town ||
+    address.village ||
+    address.municipality ||
+    ""
+  );
+};
+
 const memberEditValues = (member) => ({
   name: member.name || "",
   employeeId: member.employeeId || "",
@@ -1158,7 +1184,23 @@ export function AdminEmployeesPage({ role = "user" }) {
       try {
         const details = await peopleApi.getMember(employeeId);
         setMemberDetails(details);
-        setEditForm(memberEditValues(details));
+        const values = memberEditValues(details);
+        const coordinateMatch = values.location.match(coordinateLocationPattern);
+        if (coordinateMatch) {
+          try {
+            values.location = await reverseGeocodeCity(
+              coordinateMatch[1],
+              coordinateMatch[2],
+            );
+            if (!values.location) {
+              setLocationError("Could not find a city for the saved coordinates. Enter a city name manually.");
+            }
+          } catch {
+            values.location = "";
+            setLocationError("Could not convert the saved coordinates to a city. Enter a city name manually.");
+          }
+        }
+        setEditForm(values);
         setEditing(true);
       } catch (loadError) {
         setEditError(memberEditErrorText(loadError));
@@ -1198,7 +1240,7 @@ export function AdminEmployeesPage({ role = "user" }) {
       if (email) payload.email = email;
 
       try {
-        const updated = await peopleApi.updateMember(employeeId, payload);
+        const updated = await peopleApi.updateMember(memberDetails.id, payload);
         setMemberDetails(updated);
         setEditForm(memberEditValues(updated));
         setOverview((current) => current && ({
@@ -1207,6 +1249,8 @@ export function AdminEmployeesPage({ role = "user" }) {
             ? {
               ...item,
               name: updated.name,
+              email: updated.email,
+              role: updated.role,
               employee_id: updated.employeeId,
               department: updated.department,
               job_title: updated.jobTitle,
@@ -1234,17 +1278,27 @@ export function AdminEmployeesPage({ role = "user" }) {
 
       setIsLocating(true);
       navigator.geolocation.getCurrentPosition(
-        ({ coords }) => {
+        async ({ coords }) => {
           if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude)) {
             setLocationError("The device returned an invalid location. Please try again.");
             setIsLocating(false);
             return;
           }
-          setEditForm((current) => ({
-            ...current,
-            location: `Latitude ${coords.latitude.toFixed(5)}, Longitude ${coords.longitude.toFixed(5)}`,
-          }));
-          setIsLocating(false);
+          try {
+            const city = await reverseGeocodeCity(
+              coords.latitude,
+              coords.longitude,
+            );
+            if (!city) {
+              setLocationError("Could not find a city for your current location.");
+              return;
+            }
+            setEditForm((current) => ({ ...current, location: city }));
+          } catch {
+            setLocationError("Unable to find the city for your current location. Please try again.");
+          } finally {
+            setIsLocating(false);
+          }
         },
         (geoError) => {
           const message = geoError.code === 1

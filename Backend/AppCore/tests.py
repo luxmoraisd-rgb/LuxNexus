@@ -235,10 +235,20 @@ class PeopleMemberFormattingTests(SimpleTestCase):
 
 
 class ProjectSquadListingTests(SimpleTestCase):
+    @patch("AppCore.People.views.get_accessible_projects")
     @patch("AppCore.People.views.get_database")
-    def test_project_members_are_resolved_with_one_projected_user_lookup(self, get_database):
+    def test_project_members_are_resolved_only_for_accessible_projects(
+        self, get_database, get_accessible_projects
+    ):
         project_id = ObjectId()
+        hidden_project_id = ObjectId()
         member_id = ObjectId()
+        project = {
+            "_id": project_id,
+            "name": "Design System",
+            "key": "NEX-DS-172",
+            "members": [str(member_id)],
+        }
         client = APIClient()
         client.force_authenticate(
             user=MongoUser(
@@ -252,13 +262,15 @@ class ProjectSquadListingTests(SimpleTestCase):
         )
         database = get_database.return_value
         database.projects.find.return_value.sort.return_value = [
+            project,
             {
-                "_id": project_id,
-                "name": "Design System",
-                "key": "NEX-DS-172",
-                "members": [str(member_id)],
-            }
+                "_id": hidden_project_id,
+                "name": "Private Team",
+                "key": "NEX-PT-173",
+                "members": [str(ObjectId())],
+            },
         ]
+        get_accessible_projects.return_value = [project]
         database.users.find.return_value = [
             {
                 "_id": member_id,
@@ -273,6 +285,8 @@ class ProjectSquadListingTests(SimpleTestCase):
         response = client.get("/api/people/teams/")
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["name"], "Design System")
         self.assertEqual(response.data[0]["members"][0]["name"], "Avery Stone")
         self.assertEqual(database.users.find.call_count, 1)
 
@@ -757,6 +771,7 @@ class PeopleInvitationRevokeTests(SimpleTestCase):
 
         self.assertEqual(database.users.insert_one.call_count, 1)
 
+
     @patch("AppCore.People.views.get_database")
     def test_admin_cannot_assign_elevated_role_through_people_api(self, get_database):
         admin = MongoUser(
@@ -801,6 +816,93 @@ class PeopleInvitationRevokeTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 403)
         get_database.return_value.users.update_one.assert_not_called()
+
+
+class TeamInvitationApprovalTests(SimpleTestCase):
+    @patch("AppCore.People.views.get_database")
+    def test_team_lead_can_assign_only_a_team_they_lead(self, get_database):
+        database = get_database.return_value
+        database.projects.find_one.return_value = {
+            "name": "Platform",
+            "lead": "lead@example.com",
+        }
+        database.team_invitations.find_one_and_update.return_value = {
+            "email": "new-hire@example.com",
+            "team": "Platform",
+        }
+        lead = MongoUser(
+            id=ObjectId(),
+            username="lead",
+            email="lead@example.com",
+            first_name="Team Lead",
+            last_name="",
+            role="team_lead",
+        )
+        client = APIClient()
+        client.force_authenticate(user=lead)
+
+        response = client.post(
+            "/api/people/invitations/new-hire%40example.com/approve/",
+            {"team": "Platform"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["leadApproved"], True)
+        update = database.team_invitations.find_one_and_update.call_args
+        self.assertEqual(update.args[0]["email"], "new-hire@example.com")
+        self.assertEqual(update.args[1]["$set"]["team"], "Platform")
+
+    @patch("AppCore.People.views.get_database")
+    def test_team_lead_cannot_approve_for_a_different_team(self, get_database):
+        database = get_database.return_value
+        database.projects.find_one.return_value = {
+            "name": "Platform",
+            "lead": "another-lead@example.com",
+        }
+        client = APIClient()
+        client.force_authenticate(
+            user=MongoUser(
+                id=ObjectId(),
+                username="lead",
+                email="lead@example.com",
+                first_name="Team Lead",
+                last_name="",
+                role="team_lead",
+            )
+        )
+
+        response = client.post(
+            "/api/people/invitations/new-hire%40example.com/approve/",
+            {"team": "Platform"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        database.team_invitations.find_one_and_update.assert_not_called()
+
+    @patch("AppCore.People.views.get_database")
+    def test_employee_cannot_approve_invitation(self, get_database):
+        client = APIClient()
+        client.force_authenticate(
+            user=MongoUser(
+                id=ObjectId(),
+                username="employee",
+                email="employee@example.com",
+                first_name="Employee",
+                last_name="",
+                role="user",
+            )
+        )
+
+        response = client.post(
+            "/api/people/invitations/new-hire%40example.com/approve/",
+            {"team": "Platform"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        get_database.assert_not_called()
 
 
 class HealthCheckTests(SimpleTestCase):
@@ -1699,6 +1801,27 @@ class TeamInvitationApiTests(SimpleTestCase):
         self.assertIn("/accept-invite?token=", sent_message)
         self.assertNotIn(saved_invitation["token_hash"], sent_message)
 
+    @patch("AppCore.Auth.views.invitations.send_mail", return_value=1)
+    @patch("AppCore.Auth.views.invitations.get_database")
+    def test_invitation_persists_team_assignment_details(
+        self, get_database, _send_mail
+    ):
+        response = self.client.post(
+            "/api/auth/invitations/",
+            {
+                "email": "new.user@example.com",
+                "role": "user",
+                "department": "Engineering",
+                "team": "Platform",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        invitation = get_database.return_value.team_invitations.update_one.call_args.args[1]["$set"]
+        self.assertEqual(invitation["department"], "Engineering")
+        self.assertEqual(invitation["team"], "Platform")
+
     @patch("AppCore.Auth.views.invitations.get_database")
     def test_accept_invitation_rejects_an_elevated_role(self, get_database):
         token = "a" * 43
@@ -1736,6 +1859,50 @@ class TeamInvitationApiTests(SimpleTestCase):
         self.assertEqual(response.status_code, 403)
         database.team_invitations.find_one_and_update.assert_not_called()
         database.users.update_one.assert_not_called()
+
+    @patch("AppCore.Auth.views.invitations.get_database")
+    def test_accepting_lead_approved_invite_applies_team_assignment(
+        self, get_database
+    ):
+        database = get_database.return_value
+        invitation = {
+            "email": self.invitee.email,
+            "role": "user",
+            "team": "Platform",
+            "department": "Engineering",
+            "lead_approved_at": datetime.now(timezone.utc),
+        }
+        database.team_invitations.find_one.return_value = invitation
+        database.team_invitations.find_one_and_update.return_value = invitation
+        database.users.find_one.return_value = {
+            "_id": self.invitee.id,
+            "username": self.invitee.username,
+            "email": self.invitee.email,
+            "first_name": self.invitee.first_name,
+            "last_name": "",
+            "employee_id": "LUX-SD-CHN-001",
+            "role": "user",
+            "profile": {},
+        }
+        self.client.force_authenticate(user=self.invitee)
+
+        response = self.client.post(
+            "/api/auth/invitations/accept/",
+            {"token": "a" * 43},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        database.users.update_one.assert_called_once_with(
+            {"_id": self.invitee.id},
+            {
+                "$set": {
+                    "profile.team": "Platform",
+                    "profile.teams": ["Platform"],
+                    "profile.department": "Engineering",
+                }
+            },
+        )
 
     @patch("AppCore.Auth.views.invitations.send_mail", return_value=1)
     @patch("AppCore.Auth.views.invitations.get_database")

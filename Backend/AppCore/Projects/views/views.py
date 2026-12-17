@@ -526,7 +526,17 @@ class ProjectViewSet(viewsets.ViewSet):
             current_members = project.get("members", [])
             if not isinstance(current_members, list):
                 raise ValidationError({"members": ["Project membership data is invalid."]})
-            updates = {"members": [*current_members, member_id]}
+            removed_members = project.get("removed_member_ids", [])
+            if not isinstance(removed_members, list):
+                raise ValidationError({"members": ["Project removal records are invalid."]})
+            updates = {
+                "members": [*current_members, member_id],
+                "removed_member_ids": [
+                    assignment
+                    for assignment in removed_members
+                    if not _assignment_identities(assignment) & member_identities
+                ],
+            }
         else:
             lead_identities = {
                 identity
@@ -538,6 +548,15 @@ class ProjectViewSet(viewsets.ViewSet):
                     "member_id": ["The project lead must be reassigned before removal."]
                 })
             updates = {}
+            removed_members = project.get("removed_member_ids", [])
+            if not isinstance(removed_members, list):
+                raise ValidationError({"members": ["Project removal records are invalid."]})
+            if not any(
+                _assignment_identities(assignment) & member_identities
+                for assignment in removed_members
+            ):
+                removed_members = [*removed_members, member_id]
+            updates["removed_member_ids"] = removed_members
             for field in fields:
                 value = project.get(field)
                 if isinstance(value, list):
@@ -561,7 +580,7 @@ class ProjectViewSet(viewsets.ViewSet):
             if project.get("_id") is not None
             else {"id": project.get("id")}
         )
-        for field in fields:
+        for field in (*fields, "removed_member_ids"):
             expected_project[field] = (
                 project[field] if field in project else {"$exists": False}
             )

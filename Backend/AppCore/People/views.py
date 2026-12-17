@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.core.validators import validate_email
 from django.db.models import Count
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -26,7 +27,11 @@ from ..ActiveSprint.models import Task as ActiveSprintTask
 from ..Backlog.models import Task as BacklogTask
 from ..db import get_database
 from ..HomePage.models import Task as WorkspaceTask
-from ..project_access import accessible_project_ids, task_project_id
+from ..project_access import (
+    accessible_project_ids,
+    get_accessible_projects,
+    task_project_id,
+)
 
 DEFAULT_AVATAR_COLORS = [
     "#6366f1",
@@ -104,6 +109,7 @@ def _format_user(doc, index=0):
         "joinedDate": joined_date,
         "tasksCount": profile.get("tasksCount", 0),
         "teams": profile.get("teams", []),
+        "team": profile.get("team", ""),
     }
 
 
@@ -518,6 +524,21 @@ class PeopleDetailView(APIView):
                 if key == "phone" and not value:
                     profile_updates["profile.mobile"] = ""
 
+        if "team" in data:
+            if not isinstance(data["team"], str):
+                return Response(
+                    {"team": "This value must be text."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            team = data["team"].strip()
+            if len(team) > 100:
+                return Response(
+                    {"team": "Team must be 100 characters or fewer."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            profile_updates["profile.team"] = team
+            profile_updates["profile.teams"] = [team] if team else []
+
         update_fields.update(profile_updates)
         if employee_id_sequence is not None and db.users.find_one(
             {
@@ -575,6 +596,28 @@ class TeamListView(APIView):
     def get(self, request):
         db = get_database()
         projects = list(db.projects.find({}).sort("created_at", -1))
+        accessible_projects = get_accessible_projects(request.user)
+        if accessible_projects is not None:
+            accessible_ids = {
+                str(value)
+                for project in accessible_projects
+                for value in (project.get("_id"), project.get("id"), project.get("key"))
+                if value is not None
+            }
+            projects = [
+                project
+                for project in projects
+                if {
+                    str(value)
+                    for value in (
+                        project.get("_id"),
+                        project.get("id"),
+                        project.get("key"),
+                    )
+                    if value is not None
+                }
+                & accessible_ids
+            ]
         users = db.users.find(
             {},
             {
@@ -760,6 +803,8 @@ class PeopleInvitationsView(APIView):
                     "email": inv.get("email"),
                     "role": inv.get("role", "user"),
                     "department": inv.get("department", "Engineering"),
+                    "team": inv.get("team", ""),
+                    "leadApproved": bool(inv.get("lead_approved_at")),
                     "createdAt": inv.get("created_at").strftime("%b %d, %Y")
                     if isinstance(inv.get("created_at"), datetime)
                     else "Recent",
@@ -848,6 +893,92 @@ class PeopleInvitationsView(APIView):
             {
                 "message": f"Invitation for {target_email} revoked",
                 "pendingInvitations": pending_invites,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class TeamInvitationApprovalView(APIView):
+    permission_classes = [IsAuthenticated, RoleModulePermission]
+
+    def post(self, request, email):
+        if get_effective_role(request.user) != "team_lead":
+            return Response(
+                {"error": "Only team leads can approve team assignments."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        team_name = str((request.data or {}).get("team", "")).strip()
+        if not team_name:
+            return Response(
+                {"team": "Choose a team to assign this invitation to."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        db = get_database()
+        project = db.projects.find_one({"name": team_name})
+        lead_identities = {
+            str(value).strip().casefold()
+            for value in (
+                getattr(request.user, "id", ""),
+                getattr(request.user, "email", ""),
+                getattr(request.user, "username", ""),
+                getattr(request.user, "first_name", ""),
+                f"{getattr(request.user, 'first_name', '')} {getattr(request.user, 'last_name', '')}",
+            )
+            if value
+        }
+        project_identities = set()
+        if project:
+            lead = (
+                project.get("lead")
+                or project.get("project_lead")
+                or project.get("lead_id")
+                or project.get("lead_email")
+                or project.get("project_lead_id")
+            )
+            if isinstance(lead, dict):
+                lead = (
+                    lead.get("id")
+                    or lead.get("_id")
+                    or lead.get("email")
+                    or lead.get("username")
+                    or lead.get("name")
+                )
+            if lead:
+                project_identities.add(str(lead).strip().casefold())
+        if not project or not lead_identities.intersection(project_identities):
+            return Response(
+                {"error": "You can only approve invitations assigned to a team you lead."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        now = datetime.now(timezone.utc)
+        updated = db.team_invitations.find_one_and_update(
+            {
+                "email": email.strip().lower(),
+                "expires_at": {"$gt": now},
+                "accepted_at": {"$exists": False},
+            },
+            {
+                "$set": {
+                    "team": team_name,
+                    "lead_approved_at": now,
+                    "lead_approved_by": str(request.user.id),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if updated is None:
+            return Response(
+                {"error": "This invitation is unavailable, expired, or already accepted."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {
+                "email": updated.get("email"),
+                "team": updated.get("team", ""),
+                "leadApproved": True,
             },
             status=status.HTTP_200_OK,
         )

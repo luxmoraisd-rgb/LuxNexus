@@ -982,6 +982,143 @@
   padding: 4px 7px 10px;
 }
 
+.team-member-management {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-border, rgba(148, 163, 184, 0.15));
+}
+
+.team-member-manage-toggle,
+.team-member-add-button,
+.team-member-remove-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease, opacity 160ms ease;
+}
+
+.team-member-manage-toggle {
+  padding: 7px 10px;
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(129, 140, 248, 0.26);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.team-member-manage-toggle:hover {
+  background: rgba(99, 102, 241, 0.2);
+}
+
+.team-member-manager {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.team-member-add-row {
+  display: flex;
+  gap: 7px;
+}
+
+.team-member-add-row select {
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  color: var(--app-text, #e8eaf2);
+  background: var(--app-surface-card, #171925);
+  border: 1px solid var(--app-border, rgba(148, 163, 184, 0.2));
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.team-member-add-button {
+  padding: 7px 10px;
+  color: #fff;
+  background: #4f46e5;
+  border: 1px solid #6366f1;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.team-member-add-button:hover:not(:disabled) {
+  background: #4338ca;
+}
+
+.team-member-remove-button {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+}
+
+.team-member-remove-button:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.16);
+}
+
+.team-member-manage-toggle:disabled,
+.team-member-add-button:disabled,
+.team-member-remove-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.team-member-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px;
+  border-radius: 8px;
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.team-member-manage-row > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.team-member-manage-row strong {
+  overflow: hidden;
+  color: var(--app-text, #e8eaf2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-member-manage-row small,
+.team-member-manager-status {
+  color: var(--app-muted, #94a3b8);
+  font-size: 11px;
+}
+
+.team-member-manager-status {
+  margin: 0;
+}
+
+.team-member-manager-error {
+  margin: 0;
+  color: #fca5a5;
+  font-size: 12px;
+}
+
+[data-theme="light"] .team-member-manage-toggle {
+  color: #3730a3;
+}
+
+[data-theme="light"] .team-member-add-row select {
+  background: #fff;
+  color: #0f172a;
+}
+
 @media (max-width: 960px) {
   .people-page-root {
     padding: 22px 20px 40px;
@@ -1216,6 +1353,36 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.invite-team-select {
+  min-width: 150px;
+  padding: 6px 9px;
+  color: var(--app-text, #e2e8f0);
+  background: var(--app-surface, #171923);
+  border: 1px solid var(--app-border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.invite-accept-btn {
+  padding: 6px 12px;
+  color: #fff;
+  background: #4f46e5;
+  border: 1px solid #6366f1;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.invite-accept-btn:hover:not(:disabled) {
+  background: #4338ca;
+}
+
+.invite-accept-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
 }
 
 .revoke-btn {

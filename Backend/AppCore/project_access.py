@@ -132,6 +132,9 @@ def project_is_assigned_to(user, project):
     identities = _identity_values(user)
     if not identities:
         return False
+    revoked_identities = _assignment_values(project.get("removed_member_ids", []))
+    if identities & revoked_identities:
+        return False
 
     if any(
         _assignment_matches(project.get(field), identities)
@@ -243,6 +246,10 @@ def get_accessible_projects(user):
         project
         for project in collection.find({})
         if project.get("deleted_at") is None
+        and not (
+            _identity_values(user)
+            & _assignment_values(project.get("removed_member_ids", []))
+        )
         and (
             project_is_assigned_to(user, project)
             or bool(_project_ids(project) & granted_project_ids)
