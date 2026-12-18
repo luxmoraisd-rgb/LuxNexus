@@ -20,6 +20,15 @@ password-reset OTPs, and Django ORM records are stored in
 MongoDB. Passwords and OTPs are stored as hashes; expiring token and OTP documents
 use MongoDB TTL indexes.
 
+If an Atlas connection fails with an SSL handshake or server-selection timeout,
+verify that the cluster is active, your current public IP is permitted under Atlas
+Network Access, and your network allows outbound TLS traffic to MongoDB. Re-copy
+the connection string from Atlas and keep TLS certificate verification enabled;
+do not use `tlsAllowInvalidCertificates` or equivalent workarounds. If the error
+persists, try a trusted network without TLS-inspecting VPN/proxy software and check
+the Atlas cluster's connection diagnostics. Rotate any MongoDB password that was
+ever committed or shared.
+
 Kanban Ready to start uploads are stored in MongoDB GridFS, with upload metadata and
 HTTP/HTTPS links stored in the `board_assets` collection. Selected files are bundled
 into a ZIP archive; each file may be up to 25 MB and the combined upload may be up to

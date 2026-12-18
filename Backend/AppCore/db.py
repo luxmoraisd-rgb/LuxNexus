@@ -1,5 +1,4 @@
 import logging
-import os
 from functools import lru_cache
 from urllib.parse import urlsplit
 
@@ -12,11 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_mongodb_host():
-    uri = getattr(
-        settings,
-        "MONGODB_URI",
-        os.getenv("MONGODB_URI", "mongodb+srv://luxmoraisd_db_user:Luxmoraidb2026@nexus-app.u9vjwxd.mongodb.net/Luxmoraidb2026"),
-    )
+    uri = settings.MONGODB_URI
     try:
         return urlsplit(uri).hostname or "configured MongoDB"
     except ValueError:
@@ -25,8 +20,8 @@ def get_mongodb_host():
 
 @lru_cache(maxsize=1)
 def get_database():
-    uri = getattr(settings, "MONGODB_URI", os.getenv("MONGODB_URI", "mongodb+srv://luxmoraisd_db_user:Luxmoraidb2026@nexus-app.u9vjwxd.mongodb.net/Luxmoraidb2026"))
-    db_name = getattr(settings, "MONGODB_DATABASE", os.getenv("MONGODB_DATABASE", "Luxmoraidb2026"))
+    uri = settings.MONGODB_URI
+    db_name = settings.MONGODB_DATABASE
     client = None
     try:
         client = MongoClient(

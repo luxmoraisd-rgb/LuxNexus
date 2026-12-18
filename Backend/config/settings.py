@@ -11,8 +11,8 @@ load_dotenv(BASE_DIR / ".env")
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "development-only-change-me")
 DEBUG = os.getenv("DJANGO_DEBUG", "false").lower() == "true"
 DEFAULT_AUTO_FIELD = "django_mongodb_backend.fields.ObjectIdAutoField"
-MONGODB_URI = os.getenv("MONGODB_URI", "mongodb+srv://luxmoraisd_db_user:Luxmoraidb2026@nexus-app.u9vjwxd.mongodb.net/Luxmoraidb2026").strip()
-MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "Luxmoraidb2026").strip()
+MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
+MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "").strip()
 if not MONGODB_URI or not MONGODB_DATABASE:
     raise ImproperlyConfigured(
         "Set MONGODB_URI and MONGODB_DATABASE in Backend/.env or the process environment."

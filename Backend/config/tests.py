@@ -4,11 +4,35 @@ from bson import ObjectId
 from django.contrib.auth.hashers import check_password
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase
+from pymongo.errors import ServerSelectionTimeoutError
 
 from config.management.commands.createsuperuser import Command
 
 
 class CreateNexusSuperuserCommandTests(SimpleTestCase):
+    @patch("config.management.commands.createsuperuser.get_database")
+    @patch("config.management.commands.createsuperuser.getpass.getpass")
+    def test_connection_failure_gives_safe_atlas_diagnostics(
+        self, get_password, get_database
+    ):
+        get_password.side_effect = ["safe-example-password"] * 2
+        get_database.side_effect = ServerSelectionTimeoutError("private URI details")
+
+        with self.assertRaises(CommandError) as raised:
+            Command().handle(
+                username="nexus-admin",
+                email="admin@example.com",
+                employee_id="LUX-SD-CHN-001",
+                first_name="Nexus",
+                last_name="Admin",
+                noinput=False,
+            )
+
+        self.assertIn("ServerSelectionTimeoutError", str(raised.exception))
+        self.assertIn("Atlas Network Access", str(raised.exception))
+        self.assertIn("do not disable TLS", str(raised.exception))
+        self.assertNotIn("private URI details", str(raised.exception))
+
     @patch("builtins.input", return_value="LUX-SD-CHN-001")
     def test_interactive_prompt_reads_terminal_input(self, prompt):
         self.assertEqual(
