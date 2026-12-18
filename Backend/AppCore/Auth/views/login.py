@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from pymongo.errors import PyMongoError
 
 from ...api_utils import validation_error
 from ...db import get_database
@@ -26,7 +27,14 @@ class LoginView(APIView):
         identifier = (values.get("email") or "").strip() or (
             values.get("username") or ""
         ).strip()
-        database = get_database()
+        try:
+            database = get_database()
+        except PyMongoError:
+            message = "Authentication is temporarily unavailable because the database cannot be reached."
+            return Response(
+                {"error": message, "message": message},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         user_document = None
         if identifier.upper().startswith("LUX-SD-"):
             user_document = database.users.find_one(

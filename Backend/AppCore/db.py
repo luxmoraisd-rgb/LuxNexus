@@ -1,6 +1,7 @@
 import logging
 import os
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from pymongo import ASCENDING, MongoClient
@@ -10,10 +11,22 @@ from pymongo.errors import PyMongoError
 logger = logging.getLogger(__name__)
 
 
+def get_mongodb_host():
+    uri = getattr(
+        settings,
+        "MONGODB_URI",
+        os.getenv("MONGODB_URI", "mongodb+srv://luxmoraisd_db_user:Luxmoraidb2026@nexus-app.u9vjwxd.mongodb.net/Luxmoraidb2026"),
+    )
+    try:
+        return urlsplit(uri).hostname or "configured MongoDB"
+    except ValueError:
+        return "configured MongoDB"
+
+
 @lru_cache(maxsize=1)
 def get_database():
-    uri = getattr(settings, "MONGODB_URI", os.getenv("MONGODB_URI", "mongodb://localhost:27017/"))
-    db_name = getattr(settings, "MONGODB_DATABASE", os.getenv("MONGODB_DATABASE", "nexusapp"))
+    uri = getattr(settings, "MONGODB_URI", os.getenv("MONGODB_URI", "mongodb+srv://luxmoraisd_db_user:Luxmoraidb2026@nexus-app.u9vjwxd.mongodb.net/Luxmoraidb2026"))
+    db_name = getattr(settings, "MONGODB_DATABASE", os.getenv("MONGODB_DATABASE", "Luxmoraidb2026"))
     client = None
     try:
         client = MongoClient(

@@ -8,7 +8,9 @@ stored in MongoDB. Django connects through the official Django MongoDB Backend.
 1. Install and start MongoDB, or provide a MongoDB Atlas connection string.
 2. Copy `.env.example` to `.env` in this directory and set `MONGODB_URI`,
    `MONGODB_DATABASE`, and a private `DJANGO_SECRET_KEY`. MongoDB must be configured
-   as a replica set or sharded cluster for transaction support.
+   as a replica set or sharded cluster for transaction support. The backend fails
+   during startup if the MongoDB URI or database name is missing; it does not fall
+   back to a local MongoDB instance.
 3. From this directory, apply database migrations with `python manage.py migrate`.
 4. From the repository root, install dependencies with `npm run backend:install`.
 5. Start the API with `npm run backend`.

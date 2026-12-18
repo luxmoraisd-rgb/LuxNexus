@@ -1563,6 +1563,30 @@ class LoginModeTests(SimpleTestCase):
         self.assertEqual(response.json()["user"]["role"], "team_lead")
         create_token.assert_called_once()
 
+    @patch(
+        "AppCore.Auth.views.login.get_database",
+        side_effect=PyMongoError("database connection secret detail"),
+    )
+    def test_login_reports_database_unavailable_without_driver_details(
+        self, _get_database
+    ):
+        response = APIClient().post(
+            "/api/auth/login/",
+            {
+                "email": "admin@example.com",
+                "password": "valid-password",
+                "login_mode": "admin",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.data["error"],
+            "Authentication is temporarily unavailable because the database cannot be reached.",
+        )
+        self.assertNotIn("secret detail", str(response.data))
+
 
 class LoginRememberMeTests(SimpleTestCase):
     @patch("AppCore.Auth.views.login.get_client_ip", return_value="127.0.0.1")
