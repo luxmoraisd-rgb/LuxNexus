@@ -8,6 +8,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from pymongo import MongoClient
 from pymongo.errors import ConnectionFailure, ServerSelectionTimeoutError
+from AppCore.db import get_mongodb_host
 import logging
 import os
 import time
@@ -125,27 +126,29 @@ def check_mongo_connection() -> dict:
             "status": "connected",
             "ok": True,
             "version": server_info.get("version"),
-            "host": getattr(settings, 'MONGODB_URI', 'mongodb://localhost:27017/'),
+            "host": get_mongodb_host(),
             "database": db.name,
             "latency_ms": latency_ms,
             "collections": existing_collections,
             "collections_count": len(existing_collections),
         }
     except (ConnectionFailure, ServerSelectionTimeoutError) as err:
-        logger.error(f"MongoDB connection failed: {err}")
+        logger.error("MongoDB connection failed (%s)", type(err).__name__)
         return {
             "status": "disconnected",
             "ok": False,
-            "error": str(err),
-            "host": getattr(settings, 'MONGODB_URI', 'mongodb://localhost:27017/'),
+            "error": "MongoDB connection failed",
+            "error_type": type(err).__name__,
+            "host": get_mongodb_host(),
         }
     except Exception as err:
-        logger.error(f"Unexpected MongoDB error: {err}")
+        logger.error("Unexpected MongoDB error (%s)", type(err).__name__)
         return {
             "status": "error",
             "ok": False,
-            "error": str(err),
-            "host": getattr(settings, 'MONGODB_URI', 'mongodb://localhost:27017/'),
+            "error": "Unexpected MongoDB error",
+            "error_type": type(err).__name__,
+            "host": get_mongodb_host(),
         }
 
 

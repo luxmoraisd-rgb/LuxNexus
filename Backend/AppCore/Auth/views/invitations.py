@@ -35,6 +35,31 @@ def _get_valid_invitation(database, token, now=None):
     )
 
 
+def _apply_invitation_assignment(database, user_id, invitation):
+    team = str(invitation.get("team") or "").strip()
+    if not team or not invitation.get("lead_approved_at"):
+        return
+
+    profile = database.users.find_one(
+        {"_id": user_id},
+        {"profile": 1},
+    ) or {}
+    profile_values = profile.get("profile") or {}
+    teams = profile_values.get("teams")
+    teams = list(teams) if isinstance(teams, list) else []
+    if team not in teams:
+        teams.append(team)
+
+    updates = {
+        "profile.team": team,
+        "profile.teams": teams,
+    }
+    department = str(invitation.get("department") or "").strip()
+    if department:
+        updates["profile.department"] = department
+    database.users.update_one({"_id": user_id}, {"$set": updates})
+
+
 class TeamInvitationView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -52,6 +77,8 @@ class TeamInvitationView(APIView):
                 {
                     "email": invitation["email"],
                     "role": invitation["role"],
+                    "team": invitation.get("team", ""),
+                    "department": invitation.get("department", "Engineering"),
                     "created_at": invitation["created_at"],
                     "expires_at": invitation["expires_at"],
                 }
@@ -67,6 +94,8 @@ class TeamInvitationView(APIView):
 
         email = serializer.validated_data["email"]
         role = serializer.validated_data["role"]
+        department = serializer.validated_data.get("department", "Engineering").strip()
+        team = serializer.validated_data.get("team", "").strip()
         if role != "user":
             return Response(
                 {"role": ["Admin and Team Lead access must be approved through an access request."]},
@@ -84,6 +113,8 @@ class TeamInvitationView(APIView):
             "role": role,
             "token_hash": _token_hash(token),
             "invited_by": str(request.user.id),
+            "department": department or "Engineering",
+            "team": team,
             "created_at": now,
             "expires_at": now + INVITATION_TTL,
         }
@@ -223,6 +254,9 @@ class AcceptInvitationView(APIView):
                 {"detail": "The invitation was accepted, but the account could not be loaded."},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+        _apply_invitation_assignment(database, request.user.id, accepted)
+        if accepted.get("lead_approved_at"):
+            user_document = database.users.find_one({"_id": request.user.id}) or user_document
         return Response(
             {
                 "message": "Invitation accepted.",

@@ -8,7 +8,9 @@ stored in MongoDB. Django connects through the official Django MongoDB Backend.
 1. Install and start MongoDB, or provide a MongoDB Atlas connection string.
 2. Copy `.env.example` to `.env` in this directory and set `MONGODB_URI`,
    `MONGODB_DATABASE`, and a private `DJANGO_SECRET_KEY`. MongoDB must be configured
-   as a replica set or sharded cluster for transaction support.
+   as a replica set or sharded cluster for transaction support. The backend fails
+   during startup if the MongoDB URI or database name is missing; it does not fall
+   back to a local MongoDB instance.
 3. From this directory, apply database migrations with `python manage.py migrate`.
 4. From the repository root, install dependencies with `npm run backend:install`.
 5. Start the API with `npm run backend`.
@@ -17,6 +19,15 @@ MongoDB indexes are created on first database access. Users, bearer tokens, proj
 password-reset OTPs, and Django ORM records are stored in
 MongoDB. Passwords and OTPs are stored as hashes; expiring token and OTP documents
 use MongoDB TTL indexes.
+
+If an Atlas connection fails with an SSL handshake or server-selection timeout,
+verify that the cluster is active, your current public IP is permitted under Atlas
+Network Access, and your network allows outbound TLS traffic to MongoDB. Re-copy
+the connection string from Atlas and keep TLS certificate verification enabled;
+do not use `tlsAllowInvalidCertificates` or equivalent workarounds. If the error
+persists, try a trusted network without TLS-inspecting VPN/proxy software and check
+the Atlas cluster's connection diagnostics. Rotate any MongoDB password that was
+ever committed or shared.
 
 Kanban Ready to start uploads are stored in MongoDB GridFS, with upload metadata and
 HTTP/HTTPS links stored in the `board_assets` collection. Selected files are bundled

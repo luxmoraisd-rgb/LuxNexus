@@ -8,10 +8,10 @@ from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand, CommandError
 from django.core.validators import validate_email
 from django.core.exceptions import ValidationError
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import DuplicateKeyError, PyMongoError
 
 from AppCore.Auth.serializers.signup import EMPLOYEE_ID_PATTERN
-from AppCore.db import get_database
+from AppCore.db import get_database, get_mongodb_host
 
 INITIAL_ADMIN_SETUP_ID = "nexus_initial_admin_bootstrap"
 
@@ -103,7 +103,16 @@ class Command(BaseCommand):
         if len(password) < 8:
             raise CommandError("Password must contain at least 8 characters.")
 
-        database = get_database()
+        try:
+            database = get_database()
+        except PyMongoError as exc:
+            raise CommandError(
+                f"Could not connect to MongoDB at {get_mongodb_host()} "
+                f"({type(exc).__name__}). Check that the Atlas cluster is running, "
+                "your current public IP is allowed in Atlas Network Access, and "
+                "your network permits outbound TLS connections to MongoDB. "
+                "Copy the current connection string from Atlas and do not disable TLS."
+            ) from exc
         marker = database.settings.find_one({"_id": INITIAL_ADMIN_SETUP_ID})
         if marker is not None and (
             marker.get("employee_id") != employee_id

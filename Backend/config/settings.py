@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -10,6 +11,12 @@ load_dotenv(BASE_DIR / ".env")
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "development-only-change-me")
 DEBUG = os.getenv("DJANGO_DEBUG", "false").lower() == "true"
 DEFAULT_AUTO_FIELD = "django_mongodb_backend.fields.ObjectIdAutoField"
+MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
+MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "").strip()
+if not MONGODB_URI or not MONGODB_DATABASE:
+    raise ImproperlyConfigured(
+        "Set MONGODB_URI and MONGODB_DATABASE in Backend/.env or the process environment."
+    )
 ALLOWED_HOSTS = [
     host.strip()
     for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
@@ -31,8 +38,8 @@ INSTALLED_APPS = [
 DATABASES = {
     "default": {
         "ENGINE": "django_mongodb_backend",
-        "HOST": os.getenv("MONGODB_URI", "mongodb://localhost:27017/"),
-        "NAME": os.getenv("MONGODB_DATABASE", "nexusapp"),
+        "HOST": MONGODB_URI,
+        "NAME": MONGODB_DATABASE,
     }
 }
 
@@ -62,8 +69,6 @@ CORS_ALLOW_CREDENTIALS = True
 ROOT_URLCONF = "config.urls"
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
-MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/")
-MONGODB_DATABASE = os.getenv("MONGODB_DATABASE", "nexusapp")
 DATABASE_ROUTERS = ["django_mongodb_backend.routers.MongoRouter"]
 MIGRATION_MODULES = {
     "auth": "config.mongo_migrations.auth",
@@ -113,7 +118,7 @@ EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@example.com")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 LANGUAGE_CODE = "en-us"
-TIME_ZONE = "UTC"
+TIME_ZONE = "IST"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"

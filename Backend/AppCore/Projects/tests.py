@@ -360,6 +360,36 @@ class ProjectViewGrantTests(SimpleTestCase):
         with self.assertRaises(PermissionDenied):
             require_project_management_access(user, project_id)
 
+    @patch("AppCore.project_access.get_database")
+    def test_removed_member_loses_access_even_with_an_approved_view_grant(
+        self, get_database
+    ):
+        user = MongoUser(
+            id=ObjectId(),
+            username="removed-member",
+            email="removed@example.com",
+            first_name="Removed",
+            last_name="Member",
+            role="user",
+        )
+        project_id = str(ObjectId())
+        project = {
+            "_id": ObjectId(project_id),
+            "members": [],
+            "removed_member_ids": [str(user.id)],
+        }
+        database = get_database.return_value
+        database.projects.find.return_value = [project]
+        database.access_requests.find.return_value = [
+            {
+                "project_id": project_id,
+                "request_type": "project_access",
+                "status": "approved",
+            }
+        ]
+
+        self.assertFalse(can_access_project(user, project_id))
+
 
 class ProjectDescriptionUpdateTests(SimpleTestCase):
     @patch("AppCore.Projects.views.views.require_project_management_access")
@@ -676,6 +706,103 @@ class AdminProjectMemberAPITests(SimpleTestCase):
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         get_collection.return_value.update_one.assert_not_called()
+
+    @patch("AppCore.project_access.get_database")
+    @patch("AppCore.Projects.views.views.get_database")
+    @patch("AppCore.Projects.views.views.get_projects_collection")
+    def test_team_lead_can_add_employee_and_clear_its_removal_record(
+        self, get_collection, get_view_database, get_access_database
+    ):
+        project_id = ObjectId()
+        member_id = ObjectId()
+        lead = MongoUser(
+            id=ObjectId(),
+            username="lead",
+            email="lead@example.com",
+            first_name="Project",
+            last_name="Lead",
+            role="team_lead",
+        )
+        project = {
+            "_id": project_id,
+            "lead": lead.email,
+            "members": [],
+            "removed_member_ids": [str(member_id)],
+        }
+        member = {
+            "_id": member_id,
+            "username": "employee",
+            "email": "employee@example.com",
+            "first_name": "Employee",
+            "last_name": "One",
+            "role": "user",
+            "is_active": True,
+        }
+        collection = get_collection.return_value
+        collection.find_one.return_value = project
+        collection.update_one.return_value.matched_count = 1
+        get_view_database.return_value.users.find_one.return_value = member
+        get_access_database.return_value.projects.find_one.return_value = project
+        self.client.force_authenticate(user=lead)
+
+        response = self.client.post(
+            f"/api/projects/{project_id}/members/",
+            {"member_id": str(member_id)},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        updates = collection.update_one.call_args.args[1]["$set"]
+        self.assertEqual(updates["members"], [str(member_id)])
+        self.assertEqual(updates["removed_member_ids"], [])
+
+    @patch("AppCore.project_access.get_database")
+    @patch("AppCore.Projects.views.views.get_database")
+    @patch("AppCore.Projects.views.views.get_projects_collection")
+    def test_team_lead_can_remove_member_and_tombstone_revokes_access(
+        self, get_collection, get_view_database, get_access_database
+    ):
+        project_id = ObjectId()
+        member_id = ObjectId()
+        lead = MongoUser(
+            id=ObjectId(),
+            username="lead",
+            email="lead@example.com",
+            first_name="Project",
+            last_name="Lead",
+            role="team_lead",
+        )
+        project = {
+            "_id": project_id,
+            "lead": lead.email,
+            "members": [str(member_id)],
+        }
+        member = {
+            "_id": member_id,
+            "username": "employee",
+            "email": "employee@example.com",
+            "first_name": "Employee",
+            "last_name": "One",
+            "role": "user",
+            "is_active": True,
+        }
+        collection = get_collection.return_value
+        collection.find_one.return_value = project
+        collection.update_one.return_value.matched_count = 1
+        get_view_database.return_value.users.find_one.return_value = member
+        get_access_database.return_value.projects.find_one.return_value = project
+        self.client.force_authenticate(user=lead)
+
+        response = self.client.delete(
+            f"/api/projects/{project_id}/members/",
+            {"member_id": str(member_id)},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        updates = collection.update_one.call_args.args[1]["$set"]
+        self.assertEqual(updates["members"], [])
+        self.assertEqual(updates["removed_member_ids"], [str(member_id)])
 
     @patch("AppCore.project_access.get_database")
     @patch("AppCore.Projects.views.views.get_database")
